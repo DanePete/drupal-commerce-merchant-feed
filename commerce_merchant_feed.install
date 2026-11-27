@@ -1,0 +1,280 @@
+<?php
+
+/**
+ * @file
+ * Install, update and uninstall functions for Commerce Merchant Feed.
+ *
+ * The schema and uninstall hooks cannot be hook classes in Drupal 11.4
+ * (HookCollectorPass::checkForProceduralOnlyHooks()), so they live here.
+ */
+
+declare(strict_types=1);
+
+use Drupal\Core\StreamWrapper\StreamWrapperInterface;
+
+/**
+ * Implements hook_schema().
+ *
+ * @phpstan-return array<string, array<string, mixed>>
+ */
+function commerce_merchant_feed_schema(): array {
+  $schema['commerce_merchant_feed_issue'] = [
+    'description' => 'Validation issues found by the latest runs of each merchant feed.',
+    'fields' => [
+      'id' => [
+        'type' => 'serial',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+      ],
+      'feed' => [
+        'description' => 'The merchant feed ID.',
+        'type' => 'varchar_ascii',
+        'length' => 64,
+        'not null' => TRUE,
+      ],
+      'run_id' => [
+        'description' => 'The run that found the issue.',
+        'type' => 'varchar_ascii',
+        'length' => 64,
+        'not null' => TRUE,
+      ],
+      'variation_id' => [
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+      ],
+      'product_id' => [
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+      'sku' => [
+        'type' => 'varchar',
+        'length' => 255,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'severity' => [
+        'description' => 'error (item excluded) or warning.',
+        'type' => 'varchar_ascii',
+        'length' => 16,
+        'not null' => TRUE,
+      ],
+      'code' => [
+        'type' => 'varchar_ascii',
+        'length' => 64,
+        'not null' => TRUE,
+      ],
+      'attribute' => [
+        'type' => 'varchar_ascii',
+        'length' => 64,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'message' => [
+        'description' => 'The untranslated message.',
+        'type' => 'text',
+        'size' => 'normal',
+        'not null' => TRUE,
+      ],
+      'arguments' => [
+        'description' => 'JSON-encoded message placeholders.',
+        'type' => 'text',
+        'size' => 'normal',
+        'not null' => TRUE,
+      ],
+    ],
+    'primary key' => ['id'],
+    'indexes' => [
+      'feed_run' => ['feed', 'run_id', 'severity'],
+      'feed_variation' => ['feed', 'variation_id'],
+    ],
+  ];
+
+  $schema['commerce_merchant_feed_sync'] = [
+    'description' => 'What each merchant feed last pushed to the Merchant API, per variation.',
+    'fields' => [
+      'feed' => [
+        'type' => 'varchar_ascii',
+        'length' => 64,
+        'not null' => TRUE,
+      ],
+      'variation_id' => [
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+      ],
+      'name' => [
+        'description' => 'The productInput resource name, needed to delete it after the variation is gone.',
+        'type' => 'varchar',
+        'length' => 512,
+        'not null' => TRUE,
+      ],
+      'data_source' => [
+        'description' => 'The data source the input was pushed to.',
+        'type' => 'varchar_ascii',
+        'length' => 255,
+        'not null' => TRUE,
+      ],
+      'hash' => [
+        'description' => 'SHA-256 of the last payload Google accepted; empty after a failure so it is resent.',
+        'type' => 'varchar_ascii',
+        'length' => 64,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'status' => [
+        'description' => 'synced, failed or delete_failed.',
+        'type' => 'varchar_ascii',
+        'length' => 16,
+        'not null' => TRUE,
+      ],
+      'message' => [
+        'description' => 'The last API error, without personal data.',
+        'type' => 'varchar',
+        'length' => 1024,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'google_status' => [
+        'description' => "Merchant Center's verdict at the last status pull: approved, limited, disapproved or pending.",
+        'type' => 'varchar_ascii',
+        'length' => 16,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'google_issues' => [
+        'description' => 'JSON list of the issues Google reported.',
+        'type' => 'text',
+        'size' => 'normal',
+        'not null' => FALSE,
+      ],
+      'google_checked' => [
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+      'google_expires' => [
+        'description' => 'When Google expires the product unless it is sent again; 0 if unknown.',
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+      'seen_run' => [
+        'description' => 'The last push run that found the variation eligible.',
+        'type' => 'varchar_ascii',
+        'length' => 64,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'changed' => [
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+    ],
+    'primary key' => ['feed', 'variation_id'],
+    'indexes' => [
+      'feed_seen' => ['feed', 'seen_run'],
+      'feed_status' => ['feed', 'status'],
+      'feed_google' => ['feed', 'google_status'],
+      'feed_name' => ['feed', ['name', 191]],
+    ],
+  ];
+
+  $schema['commerce_merchant_feed_orphan'] = [
+    'description' => 'Products left in Merchant Center under an old name after a failed delete; retried by each push.',
+    'fields' => [
+      'feed' => [
+        'type' => 'varchar_ascii',
+        'length' => 64,
+        'not null' => TRUE,
+      ],
+      'name_hash' => [
+        'description' => 'SHA-256 of the name: a portable primary key on every database.',
+        'type' => 'varchar_ascii',
+        'length' => 64,
+        'not null' => TRUE,
+      ],
+      'name' => [
+        'description' => 'The productInput resource name.',
+        'type' => 'varchar',
+        'length' => 512,
+        'not null' => TRUE,
+      ],
+      'data_source' => [
+        'type' => 'varchar_ascii',
+        'length' => 255,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'message' => [
+        'description' => 'The last delete error.',
+        'type' => 'varchar',
+        'length' => 1024,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'changed' => [
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+    ],
+    'primary key' => ['feed', 'name_hash'],
+  ];
+
+  $schema['commerce_merchant_feed_dirty'] = [
+    'description' => 'Variations saved since their last push, per feed that pushes on save.',
+    'fields' => [
+      'feed' => [
+        'type' => 'varchar_ascii',
+        'length' => 64,
+        'not null' => TRUE,
+      ],
+      'variation_id' => [
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+      ],
+      'changed' => [
+        'description' => 'When the variation was last marked.',
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+    ],
+    'primary key' => ['feed', 'variation_id'],
+    'indexes' => [
+      'feed_changed' => ['feed', 'changed'],
+    ],
+  ];
+
+  return $schema;
+}
+
+/**
+ * Implements hook_uninstall().
+ */
+function commerce_merchant_feed_uninstall(bool $is_syncing): void {
+  // Tables go with the schema; run state, queues and written files do not.
+  foreach (['commerce_merchant_feed.run', 'commerce_merchant_feed.status'] as $collection) {
+    \Drupal::keyValue($collection)->deleteAll();
+  }
+  \Drupal::queue('commerce_merchant_feed')->deleteQueue();
+  $file_system = \Drupal::service('file_system');
+  // Only writable, visible schemes: the read-only module:// wrapper would
+  // otherwise resolve "module://commerce_merchant_feed" to this module's code.
+  foreach (array_keys(\Drupal::service('stream_wrapper_manager')->getWrappers(StreamWrapperInterface::WRITE_VISIBLE)) as $scheme) {
+    $directory = $scheme . '://commerce_merchant_feed';
+    if (is_dir($directory)) {
+      $file_system->deleteRecursive($directory);
+    }
+  }
+}

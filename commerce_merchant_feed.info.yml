@@ -1,0 +1,11 @@
+name: 'Commerce Merchant Feed'
+type: module
+description: 'Product feeds for Google Merchant Center and ChatGPT, as files and through the Merchant API.'
+package: Commerce
+core_version_requirement: ^11.3 || ^12
+configure: entity.commerce_merchant_feed.collection
+dependencies:
+  - commerce:commerce_price
+  - commerce:commerce_product
+  - commerce:commerce_store
+  - key:key

@@ -1,0 +1,16 @@
+services:
+  commerce_merchant_feed_test.fake_google:
+    class: Drupal\commerce_merchant_feed_test\FakeGoogle
+    arguments: ['@state']
+
+  commerce_merchant_feed_test.leaky_price_resolver:
+    class: Drupal\commerce_merchant_feed_test\Resolver\TestPriceResolver
+    arguments: ['@state', '@current_user', '@request_stack']
+    tags:
+      - { name: commerce_price.price_resolver, priority: 600 }
+
+  commerce_merchant_feed_test.subscriber:
+    class: Drupal\commerce_merchant_feed_test\EventSubscriber\TestFeedSubscriber
+    arguments: ['@state']
+    tags:
+      - { name: event_subscriber }

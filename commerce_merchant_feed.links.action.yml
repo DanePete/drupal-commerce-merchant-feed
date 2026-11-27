@@ -1,0 +1,5 @@
+entity.commerce_merchant_feed.add_form:
+  route_name: entity.commerce_merchant_feed.add_form
+  title: 'Add merchant feed'
+  appears_on:
+    - entity.commerce_merchant_feed.collection

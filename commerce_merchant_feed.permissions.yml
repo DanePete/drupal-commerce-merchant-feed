@@ -1,0 +1,8 @@
+administer commerce_merchant_feed:
+  title: 'Administer merchant feeds'
+  description: 'Configure feeds and their keys, download any feed without a token, and start generation, validation, pushes and purges of Merchant Center products.'
+  restrict access: true
+
+view commerce_merchant_feed reports:
+  title: 'View merchant feed reports'
+  description: 'See which products each feed leaves out or degrades, and why. The report names products by title, including unpublished ones.'

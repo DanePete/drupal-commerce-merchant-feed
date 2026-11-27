@@ -1,0 +1,7 @@
+name: 'Commerce Merchant Feed test'
+type: module
+description: 'Fakes the Merchant API and adds price resolvers and subscribers for tests. Never enable on a real site.'
+package: Testing
+hidden: true
+dependencies:
+  - commerce_merchant_feed:commerce_merchant_feed

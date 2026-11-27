@@ -1,0 +1,203 @@
+commerce_merchant_feed.feed.*:
+  type: config_entity
+  label: 'Merchant feed'
+  mapping:
+    id:
+      type: machine_name
+      label: 'Machine name'
+    label:
+      type: label
+      label: 'Label'
+    description:
+      type: text
+      label: 'Channel description'
+    store:
+      type: uuid
+      label: 'Store UUID'
+    product_types:
+      type: sequence
+      label: 'Product types'
+      sequence:
+        type: string
+        label: 'Product type'
+    content_language:
+      type: langcode
+      label: 'Content language'
+    target_country:
+      type: string
+      label: 'Target country'
+    feed_label:
+      type: string
+      label: 'Merchant Center feed label'
+    currency_code:
+      type: string
+      label: 'Currency'
+    site_url:
+      type: uri
+      nullable: true
+      label: 'Site URL'
+    seller_name:
+      type: label
+      label: 'Seller name'
+    formats:
+      type: sequence
+      label: 'File formats'
+      sequence:
+        type: string
+        label: 'Format plugin ID'
+    file_scheme:
+      type: string
+      label: 'File scheme'
+    access_key:
+      type: string
+      nullable: true
+      label: 'Download token key'
+    mapping:
+      type: sequence
+      label: 'Attribute mapping'
+      sequence:
+        type: mapping
+        label: 'Attribute source'
+        mapping:
+          source:
+            type: string
+            label: 'Source'
+          value:
+            type: string
+            label: 'Fixed value'
+    availability:
+      type: mapping
+      label: 'Availability source'
+      mapping:
+        plugin:
+          type: string
+          label: 'Plugin ID'
+        configuration:
+          type: commerce_merchant_feed.availability_source.[%parent.plugin]
+    price:
+      type: mapping
+      label: 'Price'
+      mapping:
+        use_list_price:
+          type: boolean
+          label: 'Publish a higher list price as the regular price'
+        probe:
+          type: boolean
+          label: 'Report prices that change for a logged-in account'
+        adjustments:
+          type: sequence
+          label: 'Order adjustments the published price includes'
+          sequence:
+            type: string
+            label: 'Adjustment type'
+    shipping:
+      type: mapping
+      label: 'Shipping'
+      mapping:
+        handling_min:
+          type: integer
+          nullable: true
+          label: 'Minimum handling business days'
+        handling_max:
+          type: integer
+          nullable: true
+          label: 'Maximum handling business days'
+        transit_min:
+          type: integer
+          nullable: true
+          label: 'Minimum transit business days'
+        transit_max:
+          type: integer
+          nullable: true
+          label: 'Maximum transit business days'
+        override:
+          type: boolean
+          label: 'Send a shipping override'
+        override_service:
+          type: label
+          label: 'Shipping service name'
+        override_price:
+          type: string
+          label: 'Shipping override price'
+    image_style:
+      type: string
+      nullable: true
+      label: 'Image style'
+    merchant_api:
+      type: mapping
+      label: 'Merchant API'
+      mapping:
+        enabled:
+          type: boolean
+          label: 'Push to the Merchant API'
+        account_id:
+          type: string
+          label: 'Merchant Center account ID'
+        data_source_id:
+          type: string
+          label: 'Data source ID'
+        credentials_key:
+          type: string
+          nullable: true
+          label: 'Service account key'
+        push_on_save:
+          type: boolean
+          label: 'Push products soon after they are saved'
+        refresh_days:
+          type: integer
+          label: 'Days after which unchanged products are sent again'
+        max_delete_percent:
+          type: integer
+          label: 'Percentage of pushed products one run may delete'
+        max_delete_items:
+          type: integer
+          label: 'Deletions always allowed in one run'
+    batch_size:
+      type: integer
+      label: 'Variations per batch'
+    interval:
+      type: integer
+      label: 'Seconds between regenerations'
+
+commerce_merchant_feed.availability_source.*:
+  type: mapping
+  label: 'Availability source settings'
+
+commerce_merchant_feed.availability_source.always_in_stock:
+  type: mapping
+  label: 'Always in stock settings'
+
+commerce_merchant_feed.availability_source.field:
+  type: mapping
+  label: 'Field availability settings'
+  mapping:
+    field_name:
+      type: string
+      label: 'Field name'
+    value_map:
+      type: sequence
+      label: 'Value map'
+      sequence:
+        type: mapping
+        mapping:
+          value:
+            type: string
+            label: 'Stored value'
+          availability:
+            type: string
+            label: 'Availability'
+    fallback:
+      type: string
+      label: 'Availability otherwise'
+
+commerce_merchant_feed.availability_source.commerce_stock:
+  type: mapping
+  label: 'Commerce Stock availability settings'
+  mapping:
+    zero_availability:
+      type: string
+      label: 'Availability without stock'
+
+key.type.merchant_api_credentials:
+  type: sequence
+  label: 'Google service account key type settings'

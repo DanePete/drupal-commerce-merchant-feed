@@ -1,0 +1,16 @@
+entity.commerce_merchant_feed.edit_form:
+  route_name: entity.commerce_merchant_feed.edit_form
+  base_route: entity.commerce_merchant_feed.edit_form
+  title: 'Edit'
+
+commerce_merchant_feed.report:
+  route_name: commerce_merchant_feed.report
+  base_route: entity.commerce_merchant_feed.edit_form
+  title: 'Report'
+  weight: 10
+
+entity.commerce_merchant_feed.delete_form:
+  route_name: entity.commerce_merchant_feed.delete_form
+  base_route: entity.commerce_merchant_feed.edit_form
+  title: 'Delete'
+  weight: 20

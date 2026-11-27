@@ -1,0 +1,124 @@
+services:
+  _defaults:
+    autowire: true
+
+  logger.channel.commerce_merchant_feed:
+    parent: logger.channel_base
+    arguments: ['commerce_merchant_feed']
+
+  plugin.manager.commerce_merchant_feed.format:
+    class: Drupal\commerce_merchant_feed\FeedFormat\FeedFormatManager
+    parent: default_plugin_manager
+    autowire: false
+  Drupal\commerce_merchant_feed\FeedFormat\FeedFormatManager: '@plugin.manager.commerce_merchant_feed.format'
+
+  plugin.manager.commerce_merchant_feed.availability_source:
+    class: Drupal\commerce_merchant_feed\Availability\AvailabilitySourceManager
+    parent: default_plugin_manager
+    autowire: false
+  Drupal\commerce_merchant_feed\Availability\AvailabilitySourceManager: '@plugin.manager.commerce_merchant_feed.availability_source'
+
+  # A client of its own: short timeouts, and tests can swap in a mock handler.
+  commerce_merchant_feed.http_client:
+    class: GuzzleHttp\Client
+    factory: ['@http_client_factory', 'fromOptions']
+    arguments:
+      - { timeout: 30, connect_timeout: 10 }
+    autowire: false
+
+  commerce_merchant_feed.value_extractor:
+    class: Drupal\commerce_merchant_feed\Feed\ValueExtractor
+  Drupal\commerce_merchant_feed\Feed\ValueExtractor: '@commerce_merchant_feed.value_extractor'
+
+  commerce_merchant_feed.item_validator:
+    class: Drupal\commerce_merchant_feed\Feed\ItemValidator
+  Drupal\commerce_merchant_feed\Feed\ItemValidator: '@commerce_merchant_feed.item_validator'
+
+  commerce_merchant_feed.price_resolver:
+    class: Drupal\commerce_merchant_feed\Price\FeedPriceResolver
+    arguments:
+      $chainPriceResolver: '@commerce_price.chain_price_resolver'
+      $rounder: '@commerce_price.rounder'
+      $accountSwitcher: '@account_switcher'
+      $priceCalculator: '@?commerce_order.price_calculator'
+      $currentContext: '@?commerce_store.current_context'
+  Drupal\commerce_merchant_feed\Price\FeedPriceResolver: '@commerce_merchant_feed.price_resolver'
+
+  commerce_merchant_feed.item_builder:
+    class: Drupal\commerce_merchant_feed\Feed\ItemBuilder
+    arguments:
+      $accountSwitcher: '@account_switcher'
+  Drupal\commerce_merchant_feed\Feed\ItemBuilder: '@commerce_merchant_feed.item_builder'
+
+  commerce_merchant_feed.issue_store:
+    class: Drupal\commerce_merchant_feed\Run\IssueStore
+  Drupal\commerce_merchant_feed\Run\IssueStore: '@commerce_merchant_feed.issue_store'
+
+  commerce_merchant_feed.sync_store:
+    class: Drupal\commerce_merchant_feed\Run\SyncStore
+  Drupal\commerce_merchant_feed\Run\SyncStore: '@commerce_merchant_feed.sync_store'
+
+  commerce_merchant_feed.credentials_loader:
+    class: Drupal\commerce_merchant_feed\MerchantApi\CredentialsLoader
+  Drupal\commerce_merchant_feed\MerchantApi\CredentialsLoader: '@commerce_merchant_feed.credentials_loader'
+
+  commerce_merchant_feed.access_token_provider:
+    class: Drupal\commerce_merchant_feed\MerchantApi\AccessTokenProvider
+    arguments:
+      $httpClient: '@commerce_merchant_feed.http_client'
+  Drupal\commerce_merchant_feed\MerchantApi\AccessTokenProvider: '@commerce_merchant_feed.access_token_provider'
+
+  commerce_merchant_feed.retry_policy:
+    class: Drupal\commerce_merchant_feed\MerchantApi\RetryPolicy
+    autowire: false
+  Drupal\commerce_merchant_feed\MerchantApi\RetryPolicy: '@commerce_merchant_feed.retry_policy'
+
+  commerce_merchant_feed.pause:
+    class: Drupal\commerce_merchant_feed\MerchantApi\Pause
+  Drupal\commerce_merchant_feed\MerchantApi\Pause: '@commerce_merchant_feed.pause'
+
+  commerce_merchant_feed.api_client:
+    class: Drupal\commerce_merchant_feed\MerchantApi\MerchantApiClient
+    arguments:
+      $httpClient: '@commerce_merchant_feed.http_client'
+      $logger: '@logger.channel.commerce_merchant_feed'
+  Drupal\commerce_merchant_feed\MerchantApi\MerchantApiClient: '@commerce_merchant_feed.api_client'
+
+  commerce_merchant_feed.product_input_mapper:
+    class: Drupal\commerce_merchant_feed\MerchantApi\ProductInputMapper
+  Drupal\commerce_merchant_feed\MerchantApi\ProductInputMapper: '@commerce_merchant_feed.product_input_mapper'
+
+  commerce_merchant_feed.runner:
+    class: Drupal\commerce_merchant_feed\Run\FeedRunner
+    arguments:
+      $keyValueFactory: '@keyvalue'
+      $lock: '@lock'
+      $queueFactory: '@queue'
+      $logger: '@logger.channel.commerce_merchant_feed'
+  Drupal\commerce_merchant_feed\Run\FeedRunner: '@commerce_merchant_feed.runner'
+
+  commerce_merchant_feed.change_tracker:
+    class: Drupal\commerce_merchant_feed\Run\ChangeTracker
+    arguments:
+      $keyValueFactory: '@keyvalue'
+      $queueFactory: '@queue'
+  Drupal\commerce_merchant_feed\Run\ChangeTracker: '@commerce_merchant_feed.change_tracker'
+
+  commerce_merchant_feed.stock_change_subscriber:
+    class: Drupal\commerce_merchant_feed\EventSubscriber\StockChangeSubscriber
+    tags:
+      - { name: event_subscriber }
+
+  commerce_merchant_feed.change_sync:
+    class: Drupal\commerce_merchant_feed\Run\ChangeSync
+    arguments:
+      $lock: '@lock'
+      $logger: '@logger.channel.commerce_merchant_feed'
+  Drupal\commerce_merchant_feed\Run\ChangeSync: '@commerce_merchant_feed.change_sync'
+
+  commerce_merchant_feed.feed_file_access:
+    class: Drupal\commerce_merchant_feed\Access\FeedFileAccessCheck
+    arguments:
+      $flood: '@flood'
+    tags:
+      - { name: access_check, applies_to: _commerce_merchant_feed_file_access }

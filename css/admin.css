@@ -1,0 +1,45 @@
+/**
+ * @file
+ * Admin screens: wide tables scroll inside their own box on narrow screens;
+ * the report's filters and the feed file names keep their shape.
+ */
+
+.commerce-merchant-feed-scroll {
+  /* Positioned, so visually hidden labels in the table (absolutely
+     positioned) scroll with it instead of widening the page. */
+  position: relative;
+  overflow-x: auto;
+  max-width: 100%;
+  /* A scrolling box clips vertically too; admin themes pull their own table
+     wrappers up a little (Drupal's default admin theme by 8px), which would
+     cut off the table's caption. */
+  padding-block-start: 0.5rem;
+}
+
+.commerce-merchant-feed-scroll:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+/* The report's All / Left out / Warnings choice: separated, wrapping. */
+.commerce-merchant-feed-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.commerce-merchant-feed-filters li {
+  margin: 0;
+  padding: 0;
+}
+
+/* File and attribute names are never hyphenated: a hyphen added at a line
+   break reads as part of the name. */
+.commerce-merchant-feed-name,
+.commerce-merchant-feed-files {
+  hyphens: manual;
+  overflow-wrap: normal;
+}

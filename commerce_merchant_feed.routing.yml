@@ -1,0 +1,46 @@
+commerce_merchant_feed.feed_file:
+  path: '/merchant-feed/{commerce_merchant_feed}/{filename}'
+  defaults:
+    _controller: '\Drupal\commerce_merchant_feed\Controller\FeedFileController::download'
+  requirements:
+    # Public or token-protected per feed; see FeedFileAccessCheck.
+    _commerce_merchant_feed_file_access: 'TRUE'
+    filename: '[a-z0-9_.-]+'
+  options:
+    # Neither the file nor a 403 for a wrong token may be page-cached.
+    no_cache: TRUE
+    # Basic credentials carry the feed token, not a Drupal account; listing
+    # basic_auth keeps the Basic Auth module, when enabled, from refusing
+    # the request outright.
+    _auth: ['cookie', 'basic_auth']
+    parameters:
+      commerce_merchant_feed:
+        type: 'entity:commerce_merchant_feed'
+  methods: [GET, HEAD]
+
+commerce_merchant_feed.report:
+  path: '/admin/commerce/config/merchant-feeds/{commerce_merchant_feed}/report'
+  defaults:
+    _controller: '\Drupal\commerce_merchant_feed\Controller\FeedReportController::report'
+    _title_callback: '\Drupal\commerce_merchant_feed\Controller\FeedReportController::title'
+  requirements:
+    _permission: 'administer commerce_merchant_feed+view commerce_merchant_feed reports'
+  options:
+    _admin_route: TRUE
+    parameters:
+      commerce_merchant_feed:
+        type: 'entity:commerce_merchant_feed'
+
+commerce_merchant_feed.run:
+  path: '/admin/commerce/config/merchant-feeds/{commerce_merchant_feed}/run/{pipeline}'
+  defaults:
+    _form: '\Drupal\commerce_merchant_feed\Form\FeedRunForm'
+    _title: 'Run merchant feed'
+  requirements:
+    _permission: 'administer commerce_merchant_feed'
+    pipeline: 'generate|validate|push|purge|status'
+  options:
+    _admin_route: TRUE
+    parameters:
+      commerce_merchant_feed:
+        type: 'entity:commerce_merchant_feed'

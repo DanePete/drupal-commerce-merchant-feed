@@ -1,0 +1,6 @@
+entity.commerce_merchant_feed.collection:
+  title: 'Merchant feeds'
+  description: 'Product feeds for Google Merchant Center and ChatGPT.'
+  route_name: entity.commerce_merchant_feed.collection
+  parent: commerce.configuration
+  weight: 20
