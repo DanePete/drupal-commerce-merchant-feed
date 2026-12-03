@@ -256,7 +256,68 @@ function commerce_merchant_feed_schema(): array {
     ],
   ];
 
+  $schema['commerce_merchant_feed_offer'] = _commerce_merchant_feed_offer_schema();
+
   return $schema;
+}
+
+/**
+ * Returns the schema of the item ID claims table.
+ *
+ * Shared by hook_schema() and the update that adds the table.
+ *
+ * @phpstan-return array<string, mixed>
+ */
+function _commerce_merchant_feed_offer_schema(): array {
+  return [
+    'description' => 'The variation that holds each item ID during a run, so a later variation with the same ID is left out.',
+    'fields' => [
+      'feed' => [
+        'type' => 'varchar_ascii',
+        'length' => 64,
+        'not null' => TRUE,
+      ],
+      'run_id' => [
+        'type' => 'varchar_ascii',
+        'length' => 64,
+        'not null' => TRUE,
+      ],
+      'offer_key' => [
+        'description' => 'SHA-256 of the item ID as Google compares it: trimmed, runs of spaces collapsed.',
+        'type' => 'varchar_ascii',
+        'length' => 64,
+        'not null' => TRUE,
+      ],
+      'variation_id' => [
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+      ],
+      'product_id' => [
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+      'sku' => [
+        'type' => 'varchar',
+        'length' => 255,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+    ],
+    'primary key' => ['feed', 'run_id', 'offer_key'],
+  ];
+}
+
+/**
+ * Adds the table that gives each item ID of a run to one variation.
+ */
+function commerce_merchant_feed_update_11001(): void {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('commerce_merchant_feed_offer')) {
+    $schema->createTable('commerce_merchant_feed_offer', _commerce_merchant_feed_offer_schema());
+  }
 }
 
 /**

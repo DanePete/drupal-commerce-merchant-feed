@@ -283,6 +283,22 @@ class SyncStore {
   }
 
   /**
+   * Whether a lower variation of the feed holds a product input name.
+   *
+   * Of two variations with one item ID, the lower keeps it (OfferClaims).
+   */
+  public function heldBelow(string $feed_id, string $name, int $variation_id): bool {
+    return (bool) $this->database->select(self::TABLE, 's')
+      ->condition('s.feed', $feed_id)
+      ->condition('s.name', $name)
+      ->condition('s.status', self::SYNCED)
+      ->condition('s.variation_id', $variation_id, '<')
+      ->countQuery()
+      ->execute()
+      ->fetchField();
+  }
+
+  /**
    * Finds deletions that would take down a product another variation holds.
    *
    * Google trims the spaces around an offer ID and collapses runs of them,

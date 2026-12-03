@@ -177,6 +177,10 @@ class ChangeSync {
     $deletions = [];
     $renamed = [];
     $moved = [];
+    // Lowest first, so of two variations with one item ID the lower keeps it,
+    // as in full runs (OfferClaims).
+    sort($variation_ids);
+    $claimed = [];
     foreach ($variation_ids as $variation_id) {
       $variation = $variations[$variation_id] ?? NULL;
       $row = $rows[$variation_id] ?? NULL;
@@ -203,6 +207,16 @@ class ChangeSync {
       $payload = $this->mapper->map($result->item, $feed);
       $hash = ProductInputMapper::hash($payload, $data_source);
       $name = MerchantApiClient::productInputName($feed->getMerchantAccountId(), $feed->getGoogleContentLanguage(), $feed->getFeedLabel(), (string) $payload['offerId']);
+      if (($claimed[$name] ?? $variation_id) !== $variation_id || $this->syncStore->heldBelow($feed_id, $name, $variation_id)) {
+        // A lower variation has this item ID, pushed or earlier in this
+        // batch: this one is never sent, and its own copy, if any, goes
+        // (keepShared() keeps the product the lower one holds).
+        if ($row) {
+          $deletions[$variation_id] = ['name' => (string) $row->name, 'data_source' => (string) $row->data_source];
+        }
+        continue;
+      }
+      $claimed[$name] = $variation_id;
       if ($row && $row->name !== $name) {
         $deletions[$variation_id] = ['name' => (string) $row->name, 'data_source' => (string) $row->data_source];
         $renamed[$variation_id] = TRUE;

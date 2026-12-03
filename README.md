@@ -294,9 +294,13 @@ constructor. If a logged-in dealer's page filled that cache, a feed built
 later in the same process gets the dealer's price, and nothing in the price
 says so. Also invisible: a resolver keyed on the main request's session
 through the `session` service rather than the request stack, or on geolocation
-data outside the request. The rules for resolver authors: key any cache by
-the Context's customer (or skip it when the Context carries
-`commerce_merchant_feed`), and read the customer from the Context. The module
+data outside the request. And on a site with several stores, a resolver that
+reads the store from the `commerce_store.current_store` service instead of
+the Context gets the store of the request (usually the default store), not
+the feed's, so a feed for another store publishes that store's price. The
+rules for resolver authors: key any cache by the Context's customer (or skip
+it when the Context carries `commerce_merchant_feed`), and read the customer
+and the store from the Context. The module
 reduces the exposure: the queue worker never builds items in a logged-in
 visitor's request. On B2B stores with caching resolvers, also set the feed's
 interval to manual and run `drush commerce-merchant-feed:generate --all` and
@@ -364,9 +368,16 @@ as seen, so an outage never deletes products. Products whose offer ID, feed
 label or language changed are deleted under the old name, and products of a
 feed moved to another data source are deleted from the old one once the new
 one has them; a failed delete is kept in `commerce_merchant_feed_orphan` and
-retried by later pushes. An offer two variations share (Google trims and
-collapses the spaces in offer IDs, so SKUs that differ only in spacing are one
-product) is not deleted while one of them is still in the feed.
+retried by later pushes.
+
+**One variation per item ID.** Google trims item IDs and collapses runs of
+spaces in them, so SKUs that differ only in spacing are one product there.
+Runs walk variation IDs in ascending order and record each item ID in
+`commerce_merchant_feed_offer` as it is claimed, so the lowest variation keeps
+it on every run; each later one is left out of the files and the push with
+`duplicate_id`, and the report links to the variation that has the ID. The
+change sync applies the same rule. As a backstop, a push never deletes an
+offer that another variation it pushed still holds.
 
 **Status pull.** The status pipeline pages through `accounts.products.list`
 (1,000 per page), keeps products of the feed's data source, language and
@@ -394,8 +405,8 @@ run. Other stock systems can call `ChangeTracker::markChanged()`.
 
 **Storage.** Config entity `commerce_merchant_feed` (store by UUID, so config
 deploys across environments); tables `commerce_merchant_feed_issue`,
-`commerce_merchant_feed_sync`, `commerce_merchant_feed_orphan` and
-`commerce_merchant_feed_dirty`; key-value
+`commerce_merchant_feed_sync`, `commerce_merchant_feed_orphan`,
+`commerce_merchant_feed_dirty` and `commerce_merchant_feed_offer`; key-value
 collections for run state and summaries; one queue. Deleting a feed removes
 its files and stored state (but not products already in Merchant Center: use
 the purge first). Deleting the last product type a feed covers, or the field
@@ -457,6 +468,9 @@ for importers that write without saving entities),
   every few days; check that cron runs and the feed's interval is not manual.
 - **Feed price higher than the product page:** a promotion lowers the page
   price; tick "Apply promotions" in the feed's price settings.
+- **`duplicate_id`:** two variations have the same item ID once spaces are
+  trimmed and collapsed (often SKUs typed with a double space). Only the
+  lower variation ID is sent; give the other its own SKU.
 - **`price_currency`:** the variation is priced in another currency than the
   feed's. Use one feed per currency.
 - **Merchant API 401/403:** the service account is not a Merchant Center user,

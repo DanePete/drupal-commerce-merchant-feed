@@ -88,6 +88,10 @@ services:
     class: Drupal\commerce_merchant_feed\MerchantApi\ProductInputMapper
   Drupal\commerce_merchant_feed\MerchantApi\ProductInputMapper: '@commerce_merchant_feed.product_input_mapper'
 
+  commerce_merchant_feed.offer_claims:
+    class: Drupal\commerce_merchant_feed\Run\OfferClaims
+  Drupal\commerce_merchant_feed\Run\OfferClaims: '@commerce_merchant_feed.offer_claims'
+
   commerce_merchant_feed.runner:
     class: Drupal\commerce_merchant_feed\Run\FeedRunner
     arguments:

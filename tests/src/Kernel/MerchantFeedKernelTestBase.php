@@ -67,6 +67,7 @@ abstract class MerchantFeedKernelTestBase extends CommerceKernelTestBase {
       'commerce_merchant_feed_sync',
       'commerce_merchant_feed_orphan',
       'commerce_merchant_feed_dirty',
+      'commerce_merchant_feed_offer',
     ]);
 
     // Anonymous visitors may browse the catalog, as on a normal shop.

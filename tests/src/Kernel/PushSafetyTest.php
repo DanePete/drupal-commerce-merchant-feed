@@ -340,6 +340,10 @@ final class PushSafetyTest extends MerchantFeedKernelTestBase {
     $this->runner->runNow($feed, FeedRunner::PIPELINE_PUSH);
     $this->resetFake();
     $name = MerchantApiClient::productInputName('1234567', 'en', 'US', 'ACME 1');
+    // Since 1.0.2 only the first variation is pushed; versions before
+    // pushed both, and left a row for each.
+    $sync_store = $this->container->get('commerce_merchant_feed.sync_store');
+    $sync_store->save('acme_us', 2, $name, $feed->getDataSourceName(), 'pushed-by-1.0.1', SyncStore::SYNCED, '', '', time());
 
     // The first leaves the catalog: neither the change sync nor the full
     // push deletes the offer the second still holds.
@@ -355,6 +359,56 @@ final class PushSafetyTest extends MerchantFeedKernelTestBase {
     $this->runner->runNow($feed, FeedRunner::PIPELINE_PUSH);
     $this->assertSame([$name], $this->fakeGoogle()['deleted']);
     $this->assertSame(0, $this->container->get('commerce_merchant_feed.sync_store')->count('acme_us'));
+  }
+
+  /**
+   * Of two variations with one offer ID, only the first is pushed.
+   *
+   * The lowest variation ID keeps the offer, so the choice is the same on
+   * every run; the other is left out with duplicate_id, never sent.
+   */
+  public function testDuplicateOfferIdIsPushedOnce(): void {
+    $this->createProduct([], [['sku' => 'ACME 1']]);
+    $this->createProduct([], [['sku' => ' ACME  1']]);
+    $feed = $this->enableMerchantApi($this->createFeed(['formats' => [], 'batch_size' => 1]));
+    $summary = $this->runner->runNow($feed, FeedRunner::PIPELINE_PUSH);
+    $this->assertSame(1, $summary['pushed']);
+    $this->assertSame(1, $summary['excluded']);
+    $this->assertSame(['ACME 1'], $this->inserted());
+    $this->assertStringEndsWith('?v=1', $this->fakeGoogle()['inserted'][0]['productAttributes']['link']);
+    $this->assertSame(1, $this->container->get('commerce_merchant_feed.sync_store')->count('acme_us'));
+    $codes = array_column($this->container->get('commerce_merchant_feed.issue_store')->summary('acme_us', (string) $this->runner->getReportRunId('acme_us')), 'code');
+    $this->assertContains('duplicate_id', $codes);
+
+    // The next run decides the same way and sends nothing.
+    $this->resetFake();
+    $this->runner->runNow($feed, FeedRunner::PIPELINE_PUSH);
+    $this->assertSame([], $this->inserted());
+    $this->assertSame([], $this->fakeGoogle()['deleted']);
+  }
+
+  /**
+   * A saved variation whose offer ID another variation holds is not pushed.
+   */
+  public function testChangeSyncSkipsDuplicateOfferIds(): void {
+    $this->createProduct([], [['sku' => 'ACME 1']]);
+    $feed = $this->enableMerchantApi($this->createFeed(['formats' => [], 'interval' => 0]));
+    $this->runner->runNow($feed, FeedRunner::PIPELINE_PUSH);
+    $this->container->get('commerce_merchant_feed.change_tracker')->deleteFeed('acme_us');
+    $this->resetFake();
+
+    // A later variation with the same offer ID is saved.
+    $this->createProduct([], [['sku' => 'ACME  1']]);
+    $this->drainChangeSync();
+    $this->assertSame([], $this->inserted(), 'The offer stays with the first variation.');
+
+    // Two new ones saved together: the lower ID wins.
+    $this->createProduct([], [['sku' => 'ACME 2']]);
+    $this->createProduct([], [['sku' => 'ACME   2']]);
+    $this->drainChangeSync();
+    $this->assertSame(['ACME 2'], $this->inserted());
+    $this->assertStringEndsWith('?v=3', $this->fakeGoogle()['inserted'][0]['productAttributes']['link']);
+    $this->assertSame(2, $this->container->get('commerce_merchant_feed.sync_store')->count('acme_us'));
   }
 
   /**

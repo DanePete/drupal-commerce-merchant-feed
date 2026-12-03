@@ -163,6 +163,8 @@ class FeedRunner {
    *   The cache tags invalidator.
    * @param \Drupal\Core\StreamWrapper\StreamWrapperManagerInterface $streamWrapperManager
    *   The stream wrapper manager.
+   * @param \Drupal\commerce_merchant_feed\Run\OfferClaims $offerClaims
+   *   The item ID claims of runs.
    */
   public function __construct(
     protected EntityTypeManagerInterface $entityTypeManager,
@@ -181,6 +183,7 @@ class FeedRunner {
     protected LoggerInterface $logger,
     protected CacheTagsInvalidatorInterface $cacheTagsInvalidator,
     protected StreamWrapperManagerInterface $streamWrapperManager,
+    protected OfferClaims $offerClaims,
   ) {}
 
   /**
@@ -228,6 +231,7 @@ class FeedRunner {
       $old = $this->getState((string) $feed->id(), $pipeline);
       if ($old) {
         $this->deleteTemporaryFiles($old);
+        $this->offerClaims->delete($old->feedId, $old->runId);
       }
       $state = new RunState(
         runId: Crypt::randomBytesBase64(18),
@@ -475,6 +479,7 @@ class FeedRunner {
     $this->summaries()->delete($feed_id . ':change_deleted');
     $this->issueStore->delete($feed_id);
     $this->syncStore->delete($feed_id);
+    $this->offerClaims->delete($feed_id);
     if (is_dir($directory)) {
       $this->fileSystem->deleteRecursive($directory);
     }
@@ -512,11 +517,15 @@ class FeedRunner {
     foreach ($storage->loadMultiple($ids) as $variation) {
       if ($variation instanceof ProductVariationInterface) {
         $result = $this->buildIsolated($variation, $context, $state);
-        [$result, $gaps[$result->variationId]] = $this->checkFormats($result, $formats);
         $results[] = $result;
         $product_ids[$result->productId] = $result->productId;
       }
       $this->renewLock($state->feedId, $state->pipeline);
+    }
+    // One variation per item ID: the lowest, in files and pushes alike.
+    $results = $this->offerClaims->exclude($state->feedId, $state->runId, $results);
+    foreach ($results as $index => $result) {
+      [$results[$index], $gaps[$result->variationId]] = $this->checkFormats($result, $formats);
     }
 
     if ($state->pipeline === self::PIPELINE_PUSH) {
@@ -1197,6 +1206,7 @@ class FeedRunner {
     $now = $this->time->getCurrentTime();
     $this->summaries()->set($state->feedId . ':' . $state->pipeline, $this->summarize($state, $error === '', $error, $now));
     $this->runs()->delete($state->feedId . ':' . $state->pipeline);
+    $this->offerClaims->delete($state->feedId, $state->runId);
     unset($this->contexts[$state->runId]);
     $this->cacheTagsInvalidator->invalidateTags([self::statusCacheTag($state->feedId)]);
 
@@ -1246,6 +1256,7 @@ class FeedRunner {
   protected function abort(RunState $state, string $reason): void {
     $this->deleteTemporaryFiles($state);
     $this->issueStore->delete($state->feedId, $state->runId);
+    $this->offerClaims->delete($state->feedId, $state->runId);
     $this->summaries()->set($state->feedId . ':' . $state->pipeline, $this->summarize($state, FALSE, $reason, $this->time->getCurrentTime()));
     $this->runs()->delete($state->feedId . ':' . $state->pipeline);
     unset($this->contexts[$state->runId]);

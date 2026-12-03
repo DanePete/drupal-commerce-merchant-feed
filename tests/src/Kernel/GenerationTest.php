@@ -154,6 +154,37 @@ final class GenerationTest extends MerchantFeedKernelTestBase {
   }
 
   /**
+   * Of two variations with one item ID, only the first is written.
+   *
+   * Google trims item IDs and collapses runs of spaces, so these SKUs are
+   * one product to it. The lowest variation ID keeps the ID, even when the
+   * two are in different chunks; the report names the other variation.
+   */
+  public function testDuplicateItemIdIsWrittenOnce(): void {
+    $this->createProduct([], [['sku' => 'ACME 1']]);
+    $this->createProduct();
+    $this->createProduct([], [['sku' => "ACME\t 1"]]);
+    $feed = $this->createFeed(['batch_size' => 1]);
+    $summary = $this->runner->runNow($feed, FeedRunner::PIPELINE_GENERATE);
+    $this->assertSame(2, $summary['included']);
+    $this->assertSame(1, $summary['excluded']);
+    $xml = $this->file('google.xml');
+    $this->assertSame(1, substr_count($xml, '<g:id>ACME 1</g:id>'));
+    $this->assertStringContainsString('?v=1</g:link>', $xml);
+    $this->assertStringNotContainsString('?v=3</g:link>', $xml);
+    $this->assertSame(1, substr_count($this->file('google.tsv'), "ACME 1\t"));
+    $this->assertSame(1, substr_count($this->file('openai.jsonl'), '"item_id":"ACME 1"'));
+
+    $rows = $this->container->get('commerce_merchant_feed.issue_store')->page('acme_us', (string) $this->runner->getReportRunId('acme_us'), ['code' => 'duplicate_id'], 0);
+    $this->assertCount(1, $rows);
+    $this->assertSame(3, (int) $rows[0]->variation_id);
+    $this->assertSame('error', $rows[0]->severity);
+    $text = (string) $rows[0]->text;
+    $this->assertStringContainsString('ACME 1', $text);
+    $this->assertStringContainsString('/product/1/edit', $text, 'The report links to the variation that keeps the ID.');
+  }
+
+  /**
    * An empty catalog still produces valid, empty files.
    */
   public function testEmptyCatalog(): void {

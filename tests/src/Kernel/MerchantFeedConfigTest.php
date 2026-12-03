@@ -183,11 +183,29 @@ final class MerchantFeedConfigTest extends MerchantFeedKernelTestBase {
     $this->assertFileExists('public://commerce_merchant_feed/acme_us/google.xml');
     $database = $this->container->get('database');
     $this->assertGreaterThan(0, (int) $database->query('SELECT COUNT(*) FROM {commerce_merchant_feed_issue}')->fetchField());
+    $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {commerce_merchant_feed_offer}')->fetchField(), 'A finished run leaves no item ID claims.');
 
     $feed->delete();
     $this->assertDirectoryDoesNotExist('public://commerce_merchant_feed/acme_us');
     $this->assertSame(0, (int) $database->query('SELECT COUNT(*) FROM {commerce_merchant_feed_issue}')->fetchField());
     $this->assertNull($runner->getSummary('acme_us', FeedRunner::PIPELINE_GENERATE));
+  }
+
+  /**
+   * The 1.0.2 update adds the item ID claims table to an existing site.
+   */
+  public function testUpdateAddsTheClaimsTable(): void {
+    $schema = $this->container->get('database')->schema();
+    $schema->dropTable('commerce_merchant_feed_offer');
+    $this->container->get('module_handler')->loadInclude('commerce_merchant_feed', 'install');
+    commerce_merchant_feed_update_11001();
+    $this->assertTrue($schema->tableExists('commerce_merchant_feed_offer'));
+    // Running it again changes nothing.
+    commerce_merchant_feed_update_11001();
+
+    $this->createProduct();
+    $summary = $this->container->get('commerce_merchant_feed.runner')->runNow($this->createFeed(), FeedRunner::PIPELINE_GENERATE);
+    $this->assertSame(1, $summary['included']);
   }
 
   /**
@@ -208,6 +226,7 @@ final class MerchantFeedConfigTest extends MerchantFeedKernelTestBase {
     $this->assertFalse($schema->tableExists('commerce_merchant_feed_issue'));
     $this->assertFalse($schema->tableExists('commerce_merchant_feed_sync'));
     $this->assertFalse($schema->tableExists('commerce_merchant_feed_dirty'));
+    $this->assertFalse($schema->tableExists('commerce_merchant_feed_offer'));
     $this->assertSame([], $this->container->get('keyvalue')->get('commerce_merchant_feed.run')->getAll());
     $this->assertSame([], $this->container->get('keyvalue')->get('commerce_merchant_feed.status')->getAll());
     $this->assertSame(0, (int) $this->container->get('database')->query("SELECT COUNT(*) FROM {queue} WHERE name = :name", [
