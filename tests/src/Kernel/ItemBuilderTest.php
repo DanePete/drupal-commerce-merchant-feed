@@ -6,6 +6,7 @@ namespace Drupal\Tests\commerce_merchant_feed\Kernel;
 
 use Drupal\commerce_merchant_feed\Feed\ItemBuilder;
 use Drupal\commerce_merchant_feed_test\EventSubscriber\TestFeedSubscriber;
+use Drupal\commerce_merchant_feed_test\Hook\TestAccessHooks;
 use Drupal\commerce_price\Price;
 use Drupal\commerce_product\Entity\ProductAttribute;
 use Drupal\commerce_product\Entity\ProductAttributeValue;
@@ -150,6 +151,46 @@ final class ItemBuilderTest extends MerchantFeedKernelTestBase {
     $visible = $this->createProduct();
     Role::load(AnonymousUserSession::ANONYMOUS_ROLE)->revokePermission('view commerce_product')->save();
     $this->assertSame(['access_denied'], $this->codes($this->build($feed, $this->firstVariation($visible))));
+  }
+
+  /**
+   * A variation hidden from anonymous visitors is left out.
+   *
+   * Access modules hide single variations (wholesale-only, members-only)
+   * of products everyone may view. Google's crawler could not see such an
+   * offer, and its price is not public.
+   */
+  public function testHiddenVariationIsExcluded(): void {
+    $feed = $this->createFeed();
+    $product = $this->createProduct([], [[], []]);
+    [$public_id, $hidden_id] = $product->getVariationIds();
+    $this->container->get('state')->set(TestAccessHooks::HIDDEN, [ProductVariation::load($hidden_id)->getSku()]);
+
+    $public = $this->build($feed, ProductVariation::load($public_id));
+    $this->assertTrue($public->isIncluded(), implode(', ', $this->codes($public)));
+    $this->assertSame(['access_denied'], $this->codes($this->build($feed, ProductVariation::load($hidden_id))));
+  }
+
+  /**
+   * A site in a subdirectory keeps aliases that start like the subdirectory.
+   *
+   * Cron and Drush without --uri generate paths without the base path. A
+   * product aliased /shop/anvil on a site installed in /shop is then
+   * /shop/anvil, which must still become /shop/shop/anvil, not lose a
+   * segment because it looks as if the base path were already there.
+   */
+  public function testSubdirectoryKeepsAliasesThatStartLikeIt(): void {
+    $this->enableModules(['path_alias']);
+    $this->installEntitySchema('path_alias');
+    $product = $this->createProduct();
+    $this->container->get('entity_type.manager')->getStorage('path_alias')->create([
+      'path' => '/product/' . $product->id(),
+      'alias' => '/shop/anvil',
+      'langcode' => 'und',
+    ])->save();
+    $variation = $this->firstVariation($product);
+    $result = $this->build($this->createFeed(['site_url' => 'https://example.test/shop']), $variation);
+    $this->assertSame('https://example.test/shop/shop/anvil?v=' . $variation->id(), $result->item?->get('link'));
   }
 
   /**

@@ -109,6 +109,23 @@ final class ChangeSyncTest extends MerchantFeedKernelTestBase {
   }
 
   /**
+   * A saved product moved to another data source leaves no copy behind.
+   */
+  public function testDataSourceChangeDeletesTheOldCopy(): void {
+    $product = $this->createProduct();
+    $feed = $this->enableMerchantApi($this->createFeed(['formats' => [], 'interval' => 0]));
+    $this->container->get('commerce_merchant_feed.runner')->runNow($feed, FeedRunner::PIPELINE_PUSH);
+    $feed->set('merchant_api', ['data_source_id' => '7654322'] + $feed->get('merchant_api'))->save();
+    $this->setFakeGoogle(['requests' => [], 'inserted' => [], 'deleted' => [], 'deleted_from' => []]);
+
+    $this->firstVariation($product)->save();
+    $this->runQueue();
+    $this->assertSame(['ACME-0001'], $this->inserted());
+    $name = MerchantApiClient::productInputName('1234567', 'en', 'US', 'ACME-0001');
+    $this->assertSame([$name . ' accounts/1234567/dataSources/7654321'], $this->fakeGoogle()['deleted_from']);
+  }
+
+  /**
    * Feeds that do not push on save are left alone.
    */
   public function testOptOut(): void {

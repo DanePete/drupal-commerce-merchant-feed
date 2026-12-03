@@ -233,7 +233,10 @@ class SyncStore {
   /**
    * Marks pushed products a status read did not find in Merchant Center.
    *
-   * Their old verdict no longer holds, and they must be sent again.
+   * Their old verdict no longer holds, and they must be sent again. Only
+   * products sent before the read started count: cron starts pushes and
+   * status reads together, and Google lists a product only once it has
+   * processed it, so one sent during the read is not missing.
    *
    * @return int
    *   How many rows were marked.
@@ -244,6 +247,7 @@ class SyncStore {
       ->condition('feed', $feed_id)
       ->condition('status', self::SYNCED)
       ->condition('google_checked', $checked_before, '<')
+      ->condition('changed', $checked_before, '<=')
       ->execute();
   }
 
@@ -276,6 +280,64 @@ class SyncStore {
       $query->condition('s.seen_run', $unseen_by_run, '<>');
     }
     return (int) $query->countQuery()->execute()->fetchField();
+  }
+
+  /**
+   * Finds deletions that would take down a product another variation holds.
+   *
+   * Google trims the spaces around an offer ID and collapses runs of them,
+   * so SKUs that differ only in spacing are one product in Merchant Center,
+   * held by two rows. Deleting it because one variation left the feed would
+   * delete the other's product. The holders are sent again on their next
+   * push, in case Google's copy came from the variation that left.
+   *
+   * @param string $feed_id
+   *   The feed ID.
+   * @param array<array-key, array{name: string, data_source: string}> $targets
+   *   The product inputs about to be deleted.
+   * @param array<int|string> $exclude
+   *   Variation IDs whose rows do not count as holders: those being deleted
+   *   or renamed.
+   * @param string|null $seen_run
+   *   When set, only rows this push run saw count as holders; the others are
+   *   being deleted by the same sweep.
+   *
+   * @return array<array-key, int>
+   *   The holding variation ID, keyed like the targets it keeps.
+   */
+  public function keepShared(string $feed_id, array $targets, array $exclude, ?string $seen_run = NULL): array {
+    if (!$targets) {
+      return [];
+    }
+    $query = $this->database->select(self::TABLE, 's')
+      ->fields('s', ['variation_id', 'name', 'data_source'])
+      ->condition('s.feed', $feed_id)
+      ->condition('s.status', self::SYNCED)
+      ->condition('s.name', array_values(array_unique(array_column($targets, 'name'))), 'IN');
+    if ($exclude) {
+      $query->condition('s.variation_id', array_values(array_map('intval', $exclude)), 'NOT IN');
+    }
+    if ($seen_run !== NULL) {
+      $query->condition('s.seen_run', $seen_run);
+    }
+    $holders = [];
+    foreach ($query->execute() as $row) {
+      $holders[$row->name . "\n" . $row->data_source] = (int) $row->variation_id;
+    }
+    $kept = [];
+    foreach ($targets as $key => $target) {
+      if (isset($holders[$target['name'] . "\n" . $target['data_source']])) {
+        $kept[$key] = $holders[$target['name'] . "\n" . $target['data_source']];
+      }
+    }
+    if ($kept) {
+      $this->database->update(self::TABLE)
+        ->fields(['hash' => ''])
+        ->condition('feed', $feed_id)
+        ->condition('variation_id', array_values(array_unique($kept)), 'IN')
+        ->execute();
+    }
+    return $kept;
   }
 
   /**

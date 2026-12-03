@@ -176,6 +176,7 @@ class ChangeSync {
     $meta = [];
     $deletions = [];
     $renamed = [];
+    $moved = [];
     foreach ($variation_ids as $variation_id) {
       $variation = $variations[$variation_id] ?? NULL;
       $row = $rows[$variation_id] ?? NULL;
@@ -205,6 +206,11 @@ class ChangeSync {
       if ($row && $row->name !== $name) {
         $deletions[$variation_id] = ['name' => (string) $row->name, 'data_source' => (string) $row->data_source];
         $renamed[$variation_id] = TRUE;
+      }
+      elseif ($row && $row->data_source !== $data_source) {
+        // Moved to another data source: the old copy goes once the new one
+        // is in (FeedRunner::deleteOldCopies()).
+        $moved[$variation_id] = ['name' => (string) $row->name, 'data_source' => (string) $row->data_source];
       }
       if ($row && PushPolicy::isCurrent($row, $hash, $name, $feed, $now)) {
         continue;
@@ -240,9 +246,14 @@ class ChangeSync {
     $retry = FALSE;
     $retry_after = 0;
     if ($deletions) {
-      $deleted = [];
+      // An offer another variation shares stays; only this row goes.
+      $shared = $this->syncStore->keepShared($feed_id, $deletions, array_keys($deletions));
+      if ($shared) {
+        $this->tracker->markChanged(array_values($shared));
+      }
+      $deleted = array_keys(array_diff_key($shared, $inputs));
       $removed = 0;
-      foreach ($this->apiClient->deleteProductInputs($credentials, $deletions) as $variation_id => $deletion) {
+      foreach ($this->apiClient->deleteProductInputs($credentials, array_diff_key($deletions, $shared)) as $variation_id => $deletion) {
         if ($deletion->isSuccess()) {
           if (!isset($inputs[$variation_id])) {
             $deleted[] = (int) $variation_id;
@@ -264,17 +275,22 @@ class ChangeSync {
       $this->runner->addChangeDeletions($feed_id, $removed);
     }
     if ($inputs) {
+      $arrived = [];
       foreach ($this->apiClient->insertProductInputs($credentials, $data_source, $inputs) as $variation_id => $api_result) {
         $entry = $meta[$variation_id];
         if ($api_result->isSuccess()) {
           $this->syncStore->save($feed_id, (int) $variation_id, $entry['name'], $data_source, $entry['hash'], SyncStore::SYNCED, '', $entry['seen'], $now);
+          if (isset($moved[$variation_id])) {
+            $arrived[$variation_id] = $moved[$variation_id];
+          }
         }
         elseif ($api_result->isRetryable()) {
           $retry = TRUE;
           $retry_after = max($retry_after, $api_result->retryAfter);
         }
         else {
-          $this->syncStore->save($feed_id, (int) $variation_id, $entry['name'], $data_source, '', SyncStore::FAILED, $api_result->error, $entry['seen'], $now);
+          // Still recorded in the old data source, where its copy is.
+          $this->syncStore->save($feed_id, (int) $variation_id, $entry['name'], $moved[$variation_id]['data_source'] ?? $data_source, '', SyncStore::FAILED, $api_result->error, $entry['seen'], $now);
           $this->logger->warning('Merchant feed %feed: Google refused SKU @sku (HTTP @status): @error', [
             '%feed' => $feed_id,
             '@sku' => $entry['sku'],
@@ -283,6 +299,7 @@ class ChangeSync {
           ]);
         }
       }
+      $this->runner->deleteOldCopies($feed_id, $credentials, $arrived, $now);
     }
     $storage->resetCache($variation_ids);
     if ($retry) {

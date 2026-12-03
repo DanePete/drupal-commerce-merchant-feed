@@ -652,23 +652,32 @@ class MerchantFeedForm extends EntityForm {
       '#description' => $this->t('Google removes products not sent for 30 days. Each product is re-sent after this many days, less up to a week so refreshes spread out. Needs a push at least daily.'),
       '#states' => $visible,
     ];
-    $form['merchant_api']['max_delete_percent'] = [
+    // The limit guards feed files as well as pushes, so it has a section of
+    // its own, shown whether or not the feed pushes; its values stay under
+    // merchant_api, where the feed stores them.
+    $form['deletion_limit'] = [
+      '#type' => 'details',
+      '#title' => $this->t('Deletion limit'),
+      '#open' => FALSE,
+      '#description' => $this->t('Merchant Center removes products missing from a fetched file, and a push deletes products that left the feed. A run that would remove more than this, usually after a permission, pricing or stock setting changed, stops instead and reports why. Removing them anyway takes an explicit confirmation.'),
+    ];
+    $form['deletion_limit']['max_delete_percent'] = [
       '#type' => 'number',
-      '#title' => $this->t('Deletion limit per push'),
-      '#field_suffix' => $this->t('% of pushed products'),
+      '#title' => $this->t('Deletion limit per run'),
+      '#parents' => ['merchant_api', 'max_delete_percent'],
+      '#field_suffix' => $this->t('% of the products in Merchant Center'),
       '#min' => 0,
       '#max' => 100,
       '#default_value' => (int) ($feed->get('merchant_api')['max_delete_percent'] ?? MerchantFeed::DEFAULT_MAX_DELETE_PERCENT),
-      '#description' => $this->t('A push that would delete more products from Merchant Center stops instead and reports why so many left the feed (a permission change, a pricing module, a stock setting). The same limit keeps generated files that would leave out more products than the files published last from replacing them, as Merchant Center removes products missing from a fetched file. Deleting them anyway takes an explicit confirmation. 100 means no limit.'),
-      '#states' => $visible,
+      '#description' => $this->t('Of the products pushed, or in the files published last. 100 means no limit.'),
     ];
-    $form['merchant_api']['max_delete_items'] = [
+    $form['deletion_limit']['max_delete_items'] = [
       '#type' => 'number',
-      '#title' => $this->t('Deletions always allowed per push'),
+      '#title' => $this->t('Removals always allowed per run'),
+      '#parents' => ['merchant_api', 'max_delete_items'],
       '#min' => 0,
       '#default_value' => (int) ($feed->get('merchant_api')['max_delete_items'] ?? MerchantFeed::DEFAULT_MAX_DELETE_ITEMS),
-      '#description' => $this->t('However small the catalog, this many products may be deleted in one push without confirmation.'),
-      '#states' => $visible,
+      '#description' => $this->t('However small the catalog, this many products may be removed in one run without confirmation.'),
     ];
     $form['merchant_api']['check'] = [
       '#type' => 'submit',

@@ -220,13 +220,15 @@ class ItemBuilder {
     if ($feed->getProductTypes() && !in_array($product->bundle(), $feed->getProductTypes(), TRUE)) {
       return $this->excluded($variation_id, $product_id, $sku, Issue::error('not_in_feed_scope', '', new TranslatableMarkup('The product type @type is not one the feed covers.', ['@type' => $product->bundle()])));
     }
-    if (!$product->access('view')) {
+    // Both: access modules can hide one variation (wholesale or members
+    // only) of a product everyone may view.
+    if (!$product->access('view') || !$variation->access('view')) {
       return $this->excluded($variation_id, $product_id, $sku, Issue::error('access_denied', '', new TranslatableMarkup('Anonymous visitors cannot view the product, so Google could not verify its landing page.')));
     }
 
     $item = new FeedItem($variation_id, $product_id, $sku, $langcode);
     $item->set('id', $this->sourceFor($feed, 'id') === 'computed:variation_id' ? (string) $variation_id : $sku);
-    $item->set('link', ValueExtractor::absolute($variation->toUrl('canonical', ['language' => $context->language])->toString(), $feed->getSiteUrl()));
+    $item->set('link', ValueExtractor::absolute($variation->toUrl('canonical', ['language' => $context->language])->toString(), $feed->getSiteUrl(), $this->valueExtractor->basePath()));
 
     foreach (AttributeRegistry::configurable() as $name => $definition) {
       if ($name === 'id') {

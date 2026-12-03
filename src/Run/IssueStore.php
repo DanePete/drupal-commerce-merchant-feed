@@ -59,10 +59,10 @@ class IssueStore {
           'product_id' => $result->productId,
           'sku' => mb_substr($result->sku, 0, 255),
           'severity' => $issue->severity->value,
-          'code' => $issue->code,
-          'attribute' => $issue->attribute,
+          'code' => self::asciiColumn($issue->code),
+          'attribute' => self::asciiColumn($issue->attribute),
           'message' => $issue->message->getUntranslatedString(),
-          'arguments' => json_encode(array_map('strval', $issue->message->getArguments()), JSON_THROW_ON_ERROR),
+          'arguments' => json_encode(array_map('strval', $issue->message->getArguments()), JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR),
         ]);
         $rows++;
       }
@@ -70,6 +70,16 @@ class IssueStore {
     if ($rows > 0) {
       $insert->execute();
     }
+  }
+
+  /**
+   * Fits a code or attribute name into its 64-character ASCII column.
+   *
+   * Subscribers can add attributes with any name, and MySQL in strict mode
+   * and PostgreSQL refuse a row that does not fit, which would stop the run.
+   */
+  protected static function asciiColumn(string $value): string {
+    return substr((string) preg_replace('/[^\x20-\x7E]/u', '?', mb_scrub($value, 'UTF-8')), 0, 64);
   }
 
   /**

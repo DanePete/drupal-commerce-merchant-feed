@@ -98,6 +98,26 @@ final class CommerceStockAvailabilityTest extends MerchantFeedKernelTestBase {
   }
 
   /**
+   * Uninstalling Commerce Stock disables a feed that reads it, not deletes it.
+   *
+   * Deleting the feed would delete its files and what it knows it pushed,
+   * leaving Merchant Center's copies with nothing to update or remove them.
+   */
+  public function testUninstallingStockDisablesTheFeed(): void {
+    $feed = $this->createFeed([
+      'availability' => ['plugin' => 'commerce_stock', 'configuration' => ['zero_availability' => 'out_of_stock']],
+    ]);
+    $modules = ['commerce_stock_local', 'commerce_stock'];
+    $changes = $this->container->get('config.manager')->getConfigEntitiesToChangeOnDependencyRemoval('module', $modules);
+    $names = static fn (array $entities): array => array_map(static fn ($entity): string => $entity->getConfigDependencyName(), $entities);
+    $this->assertNotContains($feed->getConfigDependencyName(), $names($changes['delete']), 'The feed is not deleted.');
+    $updated = array_values(array_filter($changes['update'], static fn ($entity): bool => $entity->getConfigDependencyName() === $feed->getConfigDependencyName()));
+    $this->assertCount(1, $updated);
+    $this->assertFalse($updated[0]->status(), 'It stops until an admin chooses another availability source.');
+    $this->assertSame('always_in_stock', $updated[0]->getAvailabilityPluginId());
+  }
+
+  /**
    * A stock movement reaches Merchant Center without a variation save.
    */
   public function testStockTransactionIsPushedSoon(): void {

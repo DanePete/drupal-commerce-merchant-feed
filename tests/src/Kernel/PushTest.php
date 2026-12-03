@@ -202,6 +202,33 @@ final class PushTest extends MerchantFeedKernelTestBase {
   }
 
   /**
+   * Moving a feed to another data source deletes its copies in the old one.
+   *
+   * Google keeps a product while any data source holds an input for it, so
+   * a copy left in the old source would keep the old price and availability
+   * in Merchant Center, even after the product leaves the feed.
+   */
+  public function testDataSourceChangeDeletesTheOldCopies(): void {
+    $this->createProduct();
+    $feed = $this->enableMerchantApi($this->createFeed(['formats' => []]));
+    $this->runner->runNow($feed, FeedRunner::PIPELINE_PUSH);
+    $feed->set('merchant_api', ['data_source_id' => '7654322'] + $feed->get('merchant_api'))->save();
+    $this->setFakeGoogle(['requests' => [], 'inserted' => [], 'deleted' => [], 'deleted_from' => []]);
+
+    $summary = $this->runner->runNow($feed, FeedRunner::PIPELINE_PUSH);
+    $this->assertTrue($summary['success']);
+    $this->assertSame(['ACME-0001'], $this->inserted(), 'The product is sent to the new data source.');
+    $name = MerchantApiClient::productInputName('1234567', 'en', 'US', 'ACME-0001');
+    $this->assertSame([$name . ' accounts/1234567/dataSources/7654321'], $this->fakeGoogle()['deleted_from'], 'Its copy in the old data source is deleted.');
+    $this->assertSame([], $this->container->get('commerce_merchant_feed.sync_store')->orphans('acme_us', 10));
+
+    // Nothing is left to delete on the next push.
+    $this->setFakeGoogle(['requests' => [], 'inserted' => [], 'deleted' => [], 'deleted_from' => []]);
+    $this->runner->runNow($feed, FeedRunner::PIPELINE_PUSH);
+    $this->assertSame([], $this->fakeGoogle()['deleted_from']);
+  }
+
+  /**
    * Purge deletes everything the feed ever pushed.
    */
   public function testPurge(): void {

@@ -161,8 +161,9 @@ store, one content language and one target country.
   30 days. The **deletion limit** (10 % of pushed products, and always at
   least 3) stops a push that would delete more, and says why; an admin can
   then push again allowing it. Deletions by the push on save count against
-  the same limit until the next full push succeeds. The limit also guards
-  feed files, whether or not the API is used: generated files that would
+  the same limit until the next full push succeeds.
+- **Deletion limit:** the limit also guards feed files, whether or not the
+  API is used, so it has a section of its own: generated files that would
   leave out more products than the files published last are not published
   (Drush `generate --allow-mass-delete`, or the option on the Generate form,
   publishes them anyway).
@@ -256,14 +257,15 @@ Drush:
 
 **Items.** `ItemBuilder` turns a product variation into a `FeedItem` holding
 Google attribute values, running as the anonymous user throughout: product
-access, availability and price are what an anonymous visitor (and Google's
-crawler) sees on the landing page. Values come from the configured sources
-through `ValueExtractor`; two events let other modules add shipping times and
-alter or exclude items; then `ItemValidator` holds every value to the limits
-of Google's product data specification (shortening titles and descriptions,
-dropping invalid GTINs, URLs and keywords with a warning, refusing items that
-lack a required value). An item with any error is left out, and every issue is
-stored for the report.
+and variation access, availability and price are what an anonymous visitor
+(and Google's crawler) sees on the landing page, so a variation an access
+module hides from anonymous visitors is left out. Values come from the
+configured sources through `ValueExtractor`; two events let other modules add
+shipping times and alter or exclude items; then `ItemValidator` holds every
+value to the limits of Google's product data specification (shortening titles
+and descriptions, dropping invalid GTINs, URLs and keywords with a warning,
+refusing items that lack a required value). An item with any error is left
+out, and every issue is stored for the report.
 
 **Prices and the guard.** `FeedPriceResolver` resolves the price through the
 Commerce price resolver chain with an anonymous customer in the Context *and*
@@ -359,16 +361,21 @@ Center, unless that exceeds the deletion limit: then the run stops as failed,
 names the most frequent reasons, and the status report shows an error. Items
 that could not be built this time (`build_failed`, `price_unavailable`) count
 as seen, so an outage never deletes products. Products whose offer ID, feed
-label or language changed are deleted under the old name; a failed delete is
-kept in `commerce_merchant_feed_orphan` and retried by later pushes.
+label or language changed are deleted under the old name, and products of a
+feed moved to another data source are deleted from the old one once the new
+one has them; a failed delete is kept in `commerce_merchant_feed_orphan` and
+retried by later pushes. An offer two variations share (Google trims and
+collapses the spaces in offer IDs, so SKUs that differ only in spacing are one
+product) is not deleted while one of them is still in the feed.
 
 **Status pull.** The status pipeline pages through `accounts.products.list`
 (1,000 per page), keeps products of the feed's data source, language and
 label, matches each to its sync row by product input name, and stores a
 status (disapproved if any issue disapproves, limited if any demotes, pending
 while no country has approved it, else approved), Google's issues and
-Google's expiry date. Pushed products the list no longer contains are marked
-"no longer listed", and the next push sends them again. The status report
+Google's expiry date. Pushed products the list no longer contains, and that were
+sent before the read started, are marked "no longer listed", and the next push
+sends them again. The status report
 warns about products that expire within a week. Nothing is written to
 Merchant Center.
 
@@ -392,8 +399,9 @@ deploys across environments); tables `commerce_merchant_feed_issue`,
 collections for run state and summaries; one queue. Deleting a feed removes
 its files and stored state (but not products already in Merchant Center: use
 the purge first). Deleting the last product type a feed covers, or the field
-its availability comes from, disables the feed (and logs why) rather than
-let it publish every product type or call every product in stock.
+its availability comes from, or uninstalling the module it comes from
+(Commerce Stock), disables the feed (and logs why) rather than let it publish
+every product type, call every product in stock or delete the feed.
 Uninstalling removes everything.
 
 
@@ -439,8 +447,8 @@ for importers that write without saving entities),
   why. Fix the cause, or generate again allowing it (Drush
   `--allow-mass-delete`).
 - **A feed was disabled by itself:** the last product type it covered, or
-  its availability field, was deleted; the site log says which. Check its
-  settings and enable it again.
+  its availability field or module, was removed; the site log says which.
+  Check its settings and enable it again.
 - **A push stopped with "Refused to delete":** more products left the feed
   than the deletion limit allows. The report shows why (often
   `access_denied` after a permission change). Fix the cause, or push again

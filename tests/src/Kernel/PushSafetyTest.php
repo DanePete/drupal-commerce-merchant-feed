@@ -183,6 +183,33 @@ final class PushSafetyTest extends MerchantFeedKernelTestBase {
   }
 
   /**
+   * A product pushed while a status read runs is not called missing.
+   *
+   * Cron starts the push and the status read together, and the queue
+   * interleaves their chunks; Google lists a new product only once it has
+   * processed it, so it is not on pages read before.
+   */
+  public function testProductPushedDuringStatusReadIsNotMissing(): void {
+    $feed = $this->pushedCatalog(2);
+    // Resend everything so the fake Google lists both.
+    $this->runner->runNow($feed, FeedRunner::PIPELINE_PUSH, TRUE);
+    $status = $this->runner->start($feed, FeedRunner::PIPELINE_STATUS);
+
+    // A minute later a new product is pushed; Google has not listed it yet.
+    TestTime::$offset = 60;
+    $this->createProduct();
+    $this->setFakeGoogle(['gone' => ['ACME-0003']]);
+    $this->assertSame(1, $this->runner->runNow($feed, FeedRunner::PIPELINE_PUSH)['pushed']);
+
+    while (!$this->runner->processChunk('acme_us', FeedRunner::PIPELINE_STATUS, $status->runId)) {
+      // Pages until the read completes.
+    }
+    $this->assertSame(0, $this->runner->getSummary('acme_us', FeedRunner::PIPELINE_STATUS)['excluded'], 'No product counts as no longer listed.');
+    $this->assertArrayNotHasKey(SyncStore::GOOGLE_MISSING, $this->container->get('commerce_merchant_feed.sync_store')->googleCounts('acme_us'));
+    $this->assertStringNotContainsString('no longer lists', $this->requirement()['text']);
+  }
+
+  /**
    * Without a status read, expiry is estimated from the last send.
    */
   public function testExpiryIsEstimatedFromTheLastSend(): void {
@@ -297,6 +324,37 @@ final class PushSafetyTest extends MerchantFeedKernelTestBase {
     $this->assertSame(1, $summary['deleted']);
     $this->assertSame([$old_name], $this->fakeGoogle()['deleted']);
     $this->assertSame([], $this->container->get('commerce_merchant_feed.sync_store')->orphans('acme_us', 10));
+  }
+
+  /**
+   * One variation leaving the feed keeps an offer another variation shares.
+   *
+   * Google strips spaces around an offer ID and collapses runs of them, so
+   * SKUs that differ only in spacing are one product in Merchant Center.
+   * Deleting it for the variation that left would take down the other.
+   */
+  public function testSharedOfferIdIsKeptWhileInUse(): void {
+    $this->createProduct([], [['sku' => 'ACME 1']]);
+    $this->createProduct([], [['sku' => 'ACME  1']]);
+    $feed = $this->enableMerchantApi($this->createFeed(['formats' => []]));
+    $this->runner->runNow($feed, FeedRunner::PIPELINE_PUSH);
+    $this->resetFake();
+    $name = MerchantApiClient::productInputName('1234567', 'en', 'US', 'ACME 1');
+
+    // The first leaves the catalog: neither the change sync nor the full
+    // push deletes the offer the second still holds.
+    ProductVariation::load(1)->setUnpublished()->save();
+    $this->drainChangeSync();
+    $this->assertSame([], $this->fakeGoogle()['deleted'], 'The change sync kept the shared offer.');
+    $summary = $this->runner->runNow($feed, FeedRunner::PIPELINE_PUSH);
+    $this->assertTrue($summary['success']);
+    $this->assertSame([], $this->fakeGoogle()['deleted'], 'The full push kept the shared offer.');
+
+    // Once neither holds it, it goes.
+    ProductVariation::load(2)->setUnpublished()->save();
+    $this->runner->runNow($feed, FeedRunner::PIPELINE_PUSH);
+    $this->assertSame([$name], $this->fakeGoogle()['deleted']);
+    $this->assertSame(0, $this->container->get('commerce_merchant_feed.sync_store')->count('acme_us'));
   }
 
   /**

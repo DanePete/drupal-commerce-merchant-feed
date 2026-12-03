@@ -15,6 +15,7 @@ use Drupal\file\FileInterface;
 use Drupal\image\ImageStyleInterface;
 use Drupal\media\MediaInterface;
 use Drupal\taxonomy\TermInterface;
+use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
  * Reads raw attribute values out of entity fields.
@@ -67,11 +68,14 @@ class ValueExtractor {
    *   The entity repository.
    * @param \Drupal\Core\File\FileUrlGeneratorInterface $fileUrlGenerator
    *   The file URL generator.
+   * @param \Symfony\Component\HttpFoundation\RequestStack|null $requestStack
+   *   The request stack, for the base path generated URLs start with.
    */
   public function __construct(
     protected EntityTypeManagerInterface $entityTypeManager,
     protected EntityRepositoryInterface $entityRepository,
     protected FileUrlGeneratorInterface $fileUrlGenerator,
+    protected ?RequestStack $requestStack = NULL,
   ) {}
 
   /**
@@ -140,12 +144,30 @@ class ValueExtractor {
    *
    * A site URL may end in the subdirectory Drupal is installed in. A web
    * request generates paths that already start with it, Drush without --uri
-   * generates them without, so the subdirectory is added only when missing
-   * and never twice.
+   * generates them without. When the caller knows the base path the URL was
+   * generated with (the main request's), that is replaced by the site URL;
+   * guessing from the path alone would cut "/shop" off an alias such as
+   * "/shop/anvil" on a site installed in /shop. Without it, the subdirectory
+   * is added only when missing and never twice.
+   *
+   * @param string $url
+   *   The generated URL.
+   * @param string $site_url
+   *   The feed's site URL.
+   * @param string|null $base_path
+   *   The base path the URL was generated with ("" at the web root), or NULL
+   *   when unknown.
    */
-  public static function absolute(string $url, string $site_url): string {
+  public static function absolute(string $url, string $site_url, ?string $base_path = NULL): string {
     if (str_starts_with($url, '//')) {
       return 'https:' . $url;
+    }
+    if (str_starts_with($url, '/') && $base_path !== NULL) {
+      $base_path = rtrim($base_path, '/');
+      if ($base_path !== '' && ($url === $base_path || str_starts_with($url, $base_path . '/'))) {
+        $url = substr($url, strlen($base_path));
+      }
+      return rtrim($site_url, '/') . ($url !== '' ? $url : '/');
     }
     if (str_starts_with($url, '/')) {
       $site_url = rtrim($site_url, '/');
@@ -193,7 +215,17 @@ class ValueExtractor {
     else {
       $url = $this->fileUrlGenerator->generateString($uri);
     }
-    return self::absolute($url, $site_url);
+    return self::absolute($url, $site_url, $this->basePath());
+  }
+
+  /**
+   * Returns the base path URLs are generated with, if a request says so.
+   *
+   * File URLs and links take it from the main request: the visitor's in a
+   * web request, the --uri path (or none) under Drush.
+   */
+  public function basePath(): ?string {
+    return $this->requestStack?->getMainRequest()?->getBasePath();
   }
 
   /**

@@ -671,6 +671,20 @@ class MerchantFeed extends ConfigEntityBase implements MerchantFeedInterface {
       }
     }
 
+    // Likewise when the module the availability source needs is uninstalled
+    // (Commerce Stock): deleting the feed would delete its files and the
+    // record of what it pushed, leaving Merchant Center's copies unmanaged.
+    $removed_modules = $dependencies['module'] ?? [];
+    $manager = \Drupal::service('plugin.manager.commerce_merchant_feed.availability_source');
+    if ($removed_modules && $manager->hasDefinition($this->getAvailabilityPluginId())) {
+      $definition = $manager->getDefinition($this->getAvailabilityPluginId());
+      if (array_intersect(array_merge([$definition['provider']], (array) ($definition['requires'] ?? [])), $removed_modules)) {
+        $this->availability = ['plugin' => 'always_in_stock', 'configuration' => []];
+        $this->disableAfterRemoval('the module its availability comes from was uninstalled');
+        $changed = TRUE;
+      }
+    }
+
     $availability_field = $this->getAvailabilityConfiguration()['field_name'] ?? NULL;
     if ($availability_field && in_array('field.storage.commerce_product_variation.' . $availability_field, $removed_names, TRUE)) {
       // Without the field nothing says what is in stock; calling every

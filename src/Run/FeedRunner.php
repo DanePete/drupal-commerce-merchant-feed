@@ -541,6 +541,7 @@ class FeedRunner {
     $storage->resetCache($ids);
     $this->entityTypeManager->getStorage('commerce_product')->resetCache(array_values(array_filter($product_ids)));
     $this->entityTypeManager->getAccessControlHandler('commerce_product')->resetCache();
+    $this->entityTypeManager->getAccessControlHandler('commerce_product_variation')->resetCache();
     return FALSE;
   }
 
@@ -766,13 +767,20 @@ class FeedRunner {
     foreach ($rows as $variation_id => $row) {
       $targets[$variation_id] = ['name' => (string) $row->name, 'data_source' => (string) $row->data_source];
     }
-    $results = $this->apiClient->deleteProductInputs($credentials, $targets);
+    // A purge deletes everything; a push keeps offers that a variation it
+    // saw this run shares.
+    $shared = $state->pipeline === self::PIPELINE_PURGE ? [] : $this->syncStore->keepShared($state->feedId, $targets, array_keys($targets), $state->runId);
+    $results = $this->apiClient->deleteProductInputs($credentials, array_diff_key($targets, $shared));
     $deleted = [];
     $retry_after = 0;
     $retry = FALSE;
     foreach ($rows as $variation_id => $row) {
       $result = $results[$variation_id] ?? NULL;
-      if ($result && $result->isSuccess()) {
+      if (isset($shared[$variation_id])) {
+        // Only the row goes; the product stays for the variation sharing it.
+        $this->syncStore->delete($state->feedId, [(int) $variation_id]);
+      }
+      elseif ($result && $result->isSuccess()) {
         $deleted[] = (int) $variation_id;
       }
       elseif ($result === NULL || $result->isRetryable()) {
@@ -814,9 +822,11 @@ class FeedRunner {
     foreach ($orphans as $name => $orphan) {
       $targets[$name] = ['name' => (string) $name, 'data_source' => (string) $orphan->data_source];
     }
-    $deleted = [];
+    // A name a variation holds again (renamed back, or shared) is no longer
+    // an orphan.
+    $deleted = array_map('strval', array_keys($this->syncStore->keepShared($state->feedId, $targets, [])));
     $now = $this->time->getCurrentTime();
-    foreach ($this->apiClient->deleteProductInputs($this->credentialsLoader->load($feed->getCredentialsKeyId()), $targets) as $name => $result) {
+    foreach ($this->apiClient->deleteProductInputs($this->credentialsLoader->load($feed->getCredentialsKeyId()), array_diff_key($targets, array_flip($deleted))) as $name => $result) {
       if ($result->isSuccess()) {
         $deleted[] = (string) $name;
         $state->deleted++;
@@ -944,6 +954,7 @@ class FeedRunner {
     $meta = [];
     $unchanged = [];
     $stale = [];
+    $moved = [];
     $kept = [];
     foreach ($results as $result) {
       if (!$result->isIncluded() || $result->item === NULL) {
@@ -966,6 +977,15 @@ class FeedRunner {
           'data_source' => (string) $row->data_source,
         ];
       }
+      elseif ($row && $row->data_source !== $data_source) {
+        // The feed moved to another data source. Google keeps a product while
+        // any source holds an input for it, so the copy in the old source,
+        // with its old price and availability, goes once the new one is in.
+        $moved[$result->variationId] = [
+          'name' => (string) $row->name,
+          'data_source' => (string) $row->data_source,
+        ];
+      }
       if (!$state->force && $row && PushPolicy::isCurrent($row, $hash, $name, $feed, $now)) {
         $unchanged[] = $result->variationId;
         continue;
@@ -978,7 +998,8 @@ class FeedRunner {
     $state->unchanged += count($unchanged);
 
     if ($stale) {
-      foreach ($this->apiClient->deleteProductInputs($credentials, $stale) as $key => $deletion) {
+      $shared = $this->syncStore->keepShared($state->feedId, $stale, array_keys($stale));
+      foreach ($this->apiClient->deleteProductInputs($credentials, array_diff_key($stale, $shared)) as $key => $deletion) {
         if (!$deletion->isSuccess()) {
           // The row is about to take the new name; remember the old one so
           // later sweeps retry the delete instead of leaving two copies.
@@ -997,18 +1018,24 @@ class FeedRunner {
 
     $retry = FALSE;
     $retry_after = 0;
+    $arrived = [];
     foreach ($this->apiClient->insertProductInputs($credentials, $data_source, $inputs) as $key => $api_result) {
       $variation_id = (int) $key;
       if ($api_result->isSuccess()) {
         $this->syncStore->save($state->feedId, $variation_id, $meta[$key]['name'], $data_source, $meta[$key]['hash'], SyncStore::SYNCED, '', $state->runId, $now);
         $state->pushed++;
+        if (isset($moved[$key])) {
+          $arrived[$key] = $moved[$key];
+        }
       }
       elseif ($api_result->isRetryable()) {
         $retry = TRUE;
         $retry_after = max($retry_after, $api_result->retryAfter);
       }
       else {
-        $this->syncStore->save($state->feedId, $variation_id, $meta[$key]['name'], $data_source, '', SyncStore::FAILED, $api_result->error, $state->runId, $now);
+        // A product the new data source refused stays recorded in the old
+        // one, where its copy still is, so a refusal never deletes it.
+        $this->syncStore->save($state->feedId, $variation_id, $meta[$key]['name'], $moved[$key]['data_source'] ?? $data_source, '', SyncStore::FAILED, $api_result->error, $state->runId, $now);
         $state->failed++;
         $this->logger->warning('Merchant feed %feed: Google refused SKU @sku (HTTP @status): @error', [
           '%feed' => $state->feedId,
@@ -1018,9 +1045,42 @@ class FeedRunner {
         ]);
       }
     }
+    $this->deleteOldCopies($state->feedId, $credentials, $arrived, $now);
     if ($retry) {
       $this->saveState($state);
       throw new RetryLaterException(max(60, $retry_after), 'The Merchant API kept answering 429 or a server error; the chunk will be retried.');
+    }
+  }
+
+  /**
+   * Deletes the copies left in a data source the feed moved away from.
+   *
+   * Called once each product is in the new data source. A failed delete is
+   * kept as an orphan and retried by later sweeps.
+   *
+   * @param string $feed_id
+   *   The feed ID.
+   * @param array<string, mixed> $credentials
+   *   The service account key.
+   * @param array<array-key, array{name: string, data_source: string}> $copies
+   *   The old copies, keyed by variation ID.
+   * @param int $now
+   *   The current time.
+   *
+   * @throws \Drupal\commerce_merchant_feed\MerchantApi\ApiException
+   *
+   * @internal
+   *   Shared with the change sync.
+   */
+  public function deleteOldCopies(string $feed_id, array $credentials, array $copies, int $now): void {
+    if (!$copies) {
+      return;
+    }
+    $shared = $this->syncStore->keepShared($feed_id, $copies, array_keys($copies));
+    foreach ($this->apiClient->deleteProductInputs($credentials, array_diff_key($copies, $shared)) as $key => $deletion) {
+      if (!$deletion->isSuccess()) {
+        $this->syncStore->addOrphan($feed_id, $copies[$key]['name'], $copies[$key]['data_source'], $deletion->error, $now);
+      }
     }
   }
 

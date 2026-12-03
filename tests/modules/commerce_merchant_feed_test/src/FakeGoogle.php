@@ -24,6 +24,8 @@ use Psr\Http\Message\RequestInterface;
  * - fail: offer IDs or product input names mapped to {status, times}; batch
  *   parts for them fail with that status the given number of times.
  * - requests, inserted, deleted: what was received.
+ * - deleted_from: each deletion as "name dataSource", for tests that care
+ *   which data source a product input was deleted from.
  * - expires: offer IDs mapped to googleExpirationDate strings.
  * - gone: offer IDs Merchant Center no longer lists (expired there).
  */
@@ -62,6 +64,7 @@ final class FakeGoogle {
       'requests' => [],
       'inserted' => [],
       'deleted' => [],
+      'deleted_from' => [],
     ];
   }
 
@@ -155,6 +158,8 @@ final class FakeGoogle {
         }
         else {
           $data['deleted'][] = substr($key, strlen('/products/v1/'));
+          parse_str((string) parse_url($target, PHP_URL_QUERY), $query);
+          $data['deleted_from'][] = substr($key, strlen('/products/v1/')) . ' ' . ($query['dataSource'] ?? '');
           $answer = [];
         }
       }

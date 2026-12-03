@@ -7,6 +7,7 @@ namespace Drupal\Tests\commerce_merchant_feed\Kernel;
 use Drupal\commerce_merchant_feed\Exception\FeedConfigurationException;
 use Drupal\commerce_merchant_feed\Plugin\MerchantFeedFormat\GoogleXml;
 use Drupal\commerce_merchant_feed\Run\FeedRunner;
+use Drupal\commerce_merchant_feed_test\EventSubscriber\TestFeedSubscriber;
 use Drupal\commerce_merchant_feed_test\Resolver\TestPriceResolver;
 use Drupal\commerce_product\Entity\ProductVariation;
 use Drupal\commerce_product\Entity\Product;
@@ -119,6 +120,37 @@ final class GenerationTest extends MerchantFeedKernelTestBase {
     $this->assertCount(1, array_filter(explode("\n", $this->file('openai.jsonl'))), 'OpenAI requires a brand.');
     $issues = $this->container->get('commerce_merchant_feed.issue_store')->summary('acme_us', (string) $this->runner->getReportRunId('acme_us'));
     $this->assertContains('format_missing_brand', array_column($issues, 'code'));
+  }
+
+  /**
+   * A module's malformed attribute is reported whatever its name.
+   *
+   * The report keeps attribute names in a short ASCII column. A long,
+   * non-ASCII or invalid UTF-8 name from a subscriber must not stop the run
+   * on databases that enforce column types (MySQL in strict mode,
+   * PostgreSQL).
+   */
+  public function testOddCustomAttributeNamesAreReported(): void {
+    $this->createProduct();
+    $long = 'acme_' . str_repeat('very_long_', 7) . 'name';
+    // cspell:ignore größe
+    $this->container->get('state')->set(TestFeedSubscriber::ALTER, [
+      $long => ['nested' => 'not text'],
+      'größe' => ['nested' => 'not text'],
+      "bad_\xFF_bytes" => ['nested' => 'not text'],
+    ]);
+    $summary = $this->runner->runNow($this->createFeed(), FeedRunner::PIPELINE_GENERATE);
+    $this->assertTrue($summary['success'], (string) $summary['error']);
+    $this->assertSame(1, $summary['included']);
+    $issues = array_filter(
+      $this->container->get('commerce_merchant_feed.issue_store')->summary('acme_us', (string) $this->runner->getReportRunId('acme_us')),
+      static fn (array $group): bool => $group['code'] === 'invalid_custom_attribute',
+    );
+    $this->assertCount(3, $issues);
+    foreach ($issues as $group) {
+      $this->assertLessThanOrEqual(64, strlen($group['attribute']));
+      $this->assertMatchesRegularExpression('/^[\x20-\x7E]+$/', $group['attribute']);
+    }
   }
 
   /**

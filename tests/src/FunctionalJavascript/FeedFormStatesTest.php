@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\commerce_merchant_feed\FunctionalJavascript;
 
+use Drupal\commerce_merchant_feed\Entity\MerchantFeed;
 use Drupal\commerce_merchant_feed\Form\MerchantFeedForm;
 use Drupal\commerce_store\StoreCreationTrait;
 use Drupal\FunctionalJavascriptTests\WebDriverTestBase;
@@ -73,6 +74,14 @@ final class FeedFormStatesTest extends WebDriverTestBase {
     $this->assertTrue($this->getSession()->wait(10000, 'document.querySelector(\'[name="availability[configuration][field][field_name]"]\').offsetParent === null'));
     $this->assertFalse($field_name->isVisible());
 
+    // The deletion limit guards files too, so a feed that does not push
+    // shows it as well.
+    $this->assertFalse($page->findField('merchant_api[enabled]')->isChecked());
+    $page->find('css', 'summary:contains("Deletion limit")')?->click();
+    $limit = $page->findField('merchant_api[max_delete_percent]');
+    $this->assertTrue($limit->isVisible(), 'The deletion limit is shown for a feed that only writes files.');
+    $limit->setValue('20');
+
     // Merchant API settings appear when the push is switched on.
     $page->find('css', 'summary:contains("Merchant API")')->click();
     $account = $page->findField('merchant_api[account_id]');
@@ -96,6 +105,10 @@ final class FeedFormStatesTest extends WebDriverTestBase {
     $page->selectFieldOption('store', $store->uuid());
     $page->pressButton('Save');
     $this->assertTrue($session->waitForText('Created the Acme US merchant feed.'));
+    $feed = MerchantFeed::load('acme_us');
+    $this->assertNotNull($feed);
+    $this->assertFalse($feed->isMerchantApiEnabled());
+    $this->assertSame(20, $feed->getDeletionLimit(100), 'The limit of a file-only feed is saved.');
   }
 
 }
