@@ -96,9 +96,28 @@ final class MerchantFeedConfigTest extends MerchantFeedKernelTestBase {
     $this->assertNotNull($feed, 'The feed survives.');
     $this->assertSame(['default'], $feed->getProductTypes());
     $this->assertNull($feed->getAttributeSource('brand'));
-    $this->assertSame('always_in_stock', $feed->getAvailabilityPluginId());
     $this->assertFalse($feed->isMerchantApiEnabled(), 'Without credentials the push is switched off.');
     $this->assertNull($feed->getCredentialsKeyId());
+    // Without its stock field the feed cannot know availability; it stops
+    // rather than call every product in stock.
+    $this->assertFalse($feed->status(), 'The feed is disabled.');
+    $this->assertNotSame('field_stock', $feed->getAvailabilityConfiguration()['field_name'] ?? NULL);
+  }
+
+  /**
+   * Deleting the only product type a feed covers never widens it to all.
+   */
+  public function testLastProductTypeRemovalDisablesTheFeed(): void {
+    ProductType::create(['id' => 'tools', 'label' => 'Tools', 'variationType' => 'default'])->save();
+    $this->createFeed(['product_types' => ['tools']]);
+    $this->assertTrue(MerchantFeed::load('acme_us')->status());
+
+    ProductType::load('tools')->delete();
+    $feed = MerchantFeed::load('acme_us');
+    $this->assertNotNull($feed, 'The feed survives.');
+    // No product types means every product type: the feed must not go on
+    // publishing the whole catalog of the store.
+    $this->assertFalse($feed->status(), 'The feed is disabled instead of covering every product type.');
   }
 
   /**

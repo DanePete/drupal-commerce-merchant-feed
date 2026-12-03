@@ -90,6 +90,11 @@ final class FeedPriceResolver {
     if ($price === NULL) {
       throw new PriceGuardException('price_missing', new TranslatableMarkup('No price resolved for an anonymous customer.'));
     }
+    // Checked again once rounded: 0.004 USD is positive, but would be
+    // published as 0.00. The currency is checked before rounding, which
+    // needs the currency to exist.
+    $this->assertPublishable($price, $feed);
+    $price = $this->rounder->round($price);
     $this->assertPublishable($price, $feed);
 
     $list_price = NULL;
@@ -100,7 +105,6 @@ final class FeedPriceResolver {
       }
     }
 
-    $price = $this->rounder->round($price);
     $regular = $price;
     if ($list_price !== NULL) {
       $list_price = $this->rounder->round($list_price);

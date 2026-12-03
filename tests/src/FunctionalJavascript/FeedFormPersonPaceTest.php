@@ -181,9 +181,9 @@ final class FeedFormPersonPaceTest extends WebDriverTestBase {
     $session = $this->assertSession();
     $this->drupalGet(self::EDIT);
 
-    // A site URL with a path is refused; the typed value stays in the field.
+    // A site URL with a query string is refused; the typed value stays.
     $page->fillField('site_url', 'https://shop.example.test/path?x=1');
-    $this->saveAtOnce('Enter the site URL as scheme and host only');
+    $this->saveAtOnce('Enter the site URL as scheme and host');
     $this->assertSame('https://shop.example.test/path?x=1', $this->getSession()->getPage()->findField('site_url')->getValue());
     $this->getSession()->getPage()->fillField('site_url', 'https://shop.example.test');
 

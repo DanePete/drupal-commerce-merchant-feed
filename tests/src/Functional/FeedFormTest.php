@@ -157,7 +157,7 @@ final class FeedFormTest extends MerchantFeedBrowserTestBase {
       'merchant_api[account_id]' => 'abc',
     ] + $this->values(), 'Save');
     $session = $this->assertSession();
-    $session->pageTextContains('Enter the site URL as scheme and host only');
+    $session->pageTextContains('Enter the site URL as scheme and host');
     $session->pageTextContains('The feed label may hold up to 20 capital letters');
     $session->pageTextContains('Adult must be yes or no.');
     $session->pageTextContains('Shipping weight must be a number and a unit');

@@ -333,4 +333,49 @@ final class PushSafetyTest extends MerchantFeedKernelTestBase {
     $this->assertSame(6, $this->container->get('commerce_merchant_feed.sync_store')->count('acme_us'));
   }
 
+  /**
+   * Runs the change sync's batches until no marks remain.
+   */
+  protected function drainChangeSync(): void {
+    $sync = $this->container->get('commerce_merchant_feed.change_sync');
+    while (!$sync->process('acme_us')) {
+      // Batches until the marks are gone.
+    }
+  }
+
+  /**
+   * The change sync's deletion limit holds across batches, not per batch.
+   *
+   * An import that unpublishes the catalog marks every variation; in batches
+   * smaller than the limit, each batch alone would look harmless.
+   */
+  public function testChangeSyncDeletionLimitSpansBatches(): void {
+    $feed = $this->pushedCatalog(6, ['batch_size' => 2]);
+    $sync_store = $this->container->get('commerce_merchant_feed.sync_store');
+
+    // Two products leave the catalog: within the limit of 3, so deleted.
+    foreach (ProductVariation::loadMultiple([1, 2]) as $variation) {
+      $variation->setUnpublished()->save();
+    }
+    $this->drainChangeSync();
+    $this->assertCount(2, $this->fakeGoogle()['deleted']);
+
+    // The other four follow, two per batch: the limit is already spent.
+    foreach (ProductVariation::loadMultiple([3, 4, 5, 6]) as $variation) {
+      $variation->setUnpublished()->save();
+    }
+    $this->drainChangeSync();
+    $this->assertCount(2, $this->fakeGoogle()['deleted'], 'No more than the deletion limit between full pushes.');
+    $this->assertSame(4, $sync_store->count('acme_us'));
+    $this->assertSame(2, $this->runner->getChangeDeletions('acme_us'));
+
+    // A full push sees the rest and refuses the same way, until an admin
+    // allows it; after that the change sync's allowance starts over.
+    $this->assertFalse($this->runner->runNow($feed, FeedRunner::PIPELINE_PUSH)['success']);
+    $this->assertSame(2, $this->runner->getChangeDeletions('acme_us'), 'A refused push leaves the allowance spent.');
+    $this->assertTrue($this->runner->runNow($feed, FeedRunner::PIPELINE_PUSH, FALSE, NULL, NULL, TRUE)['success']);
+    $this->assertSame(0, $sync_store->count('acme_us'));
+    $this->assertSame(0, $this->runner->getChangeDeletions('acme_us'));
+  }
+
 }

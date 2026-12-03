@@ -10,6 +10,8 @@ use Drupal\commerce_merchant_feed\MerchantFeedListBuilder;
 use Drupal\commerce_merchant_feed_test\FakeGoogle;
 use Drupal\commerce_merchant_feed_test\EventSubscriber\TestFeedSubscriber;
 use Drupal\commerce_product\Entity\Product;
+use Drupal\Core\Session\AnonymousUserSession;
+use Drupal\user\Entity\Role;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -96,6 +98,35 @@ final class RunAndReportTest extends MerchantFeedBrowserTestBase {
     $this->submitForm([], 'Validate');
     $session->pageTextContains('Excluded by a module: Recalled: <script>alert("x")</script>');
     $session->responseNotContains('<script>alert("x")</script>');
+  }
+
+  /**
+   * A generation refused by the deletion limit can be confirmed in the UI.
+   */
+  public function testRefusedGenerationCanBeConfirmed(): void {
+    for ($i = 0; $i < 4; $i++) {
+      $this->createProduct();
+    }
+    $this->createFeed();
+    $this->drupalGet('admin/commerce/config/merchant-feeds/acme_us/run/generate');
+    $this->submitForm([], 'Generate');
+    $session = $this->assertSession();
+    $session->pageTextContains('Included: 5. Left out: 2.');
+
+    // Anonymous visitors lose access to the catalog: the new files would
+    // leave out all five products, so the published ones stay.
+    Role::load(AnonymousUserSession::ANONYMOUS_ROLE)->revokePermission('view commerce_product')->save();
+    $this->drupalGet('admin/commerce/config/merchant-feeds/acme_us/run/generate');
+    $this->submitForm([], 'Generate');
+    $this->drupalGet('admin/commerce/config/merchant-feeds/acme_us/run/generate');
+    $session->pageTextContains('The last generation stopped: Refused to publish feed files that leave out 5 of the 5 products published last time');
+    $session->pageTextContains('access_denied (7)');
+    $this->assertSame(5, substr_count((string) file_get_contents('public://commerce_merchant_feed/acme_us/google.xml'), '<item>'));
+
+    // Confirming publishes them.
+    $this->submitForm(['allow_mass_delete' => TRUE], 'Generate');
+    $session->pageTextContains('Included: 0.');
+    $this->assertSame(0, substr_count((string) file_get_contents('public://commerce_merchant_feed/acme_us/google.xml'), '<item>'));
   }
 
   /**

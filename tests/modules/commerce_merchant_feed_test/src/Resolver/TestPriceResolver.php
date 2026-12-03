@@ -89,6 +89,7 @@ final class TestPriceResolver implements PriceResolverInterface {
       'memo' => $this->memo[(int) $entity->id()] ??= ($context->getCustomer()->isAuthenticated() ? $dealer : $price),
       'fail_sku' => $fails ? throw new \RuntimeException('ERP timeout for SKU ' . $sku) : $price,
       'error_sku' => $fails ? throw new \TypeError('Unexpected null from the ERP client.') : $price,
+      'fail_all' => throw new \RuntimeException('ERP unavailable.'),
       default => NULL,
     };
   }

@@ -95,6 +95,13 @@ final class CredentialsAndValuesTest extends UnitTestCase {
     $this->assertSame('https://shop.example.test/a.png', ValueExtractor::absolute('/a.png', 'https://shop.example.test/'));
     $this->assertSame('https://cdn.example.test/a.png', ValueExtractor::absolute('//cdn.example.test/a.png', 'https://shop.example.test'));
     $this->assertSame('https://cdn.example.test/a.png', ValueExtractor::absolute('https://cdn.example.test/a.png', 'https://shop.example.test'));
+    // A site in a subdirectory: a web request generates paths with the base
+    // path, Drush without --uri generates them without; both resolve to the
+    // same public URL, never to a doubled base path.
+    $this->assertSame('https://example.test/shop/product/1', ValueExtractor::absolute('/shop/product/1', 'https://example.test/shop'));
+    $this->assertSame('https://example.test/shop/product/1', ValueExtractor::absolute('/product/1', 'https://example.test/shop/'));
+    $this->assertSame('https://example.test/shop', ValueExtractor::absolute('/shop', 'https://example.test/shop'));
+    $this->assertSame('https://example.test/shop/shopping/1', ValueExtractor::absolute('/shopping/1', 'https://example.test/shop'));
     $this->assertTrue(ValueExtractor::supports(AttributeRegistry::get('image_link')->kind, 'entity_reference', 'media'));
     $this->assertFalse(ValueExtractor::supports(AttributeRegistry::get('image_link')->kind, 'entity_reference', 'taxonomy_term'));
     $this->assertFalse(ValueExtractor::supports(AttributeRegistry::get('gtin')->kind, 'integer'), 'An integer field would lose leading zeros.');

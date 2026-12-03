@@ -215,6 +215,11 @@ class ItemBuilder {
     if (!in_array($context->store->id(), $product->getStoreIds(), FALSE)) {
       return $this->excluded($variation_id, $product_id, $sku, Issue::error('not_in_store', '', new TranslatableMarkup('The product is not sold in the feed store.')));
     }
+    // Full runs select only these types; a saved product reaches the build
+    // through the change sync without that filter.
+    if ($feed->getProductTypes() && !in_array($product->bundle(), $feed->getProductTypes(), TRUE)) {
+      return $this->excluded($variation_id, $product_id, $sku, Issue::error('not_in_feed_scope', '', new TranslatableMarkup('The product type @type is not one the feed covers.', ['@type' => $product->bundle()])));
+    }
     if (!$product->access('view')) {
       return $this->excluded($variation_id, $product_id, $sku, Issue::error('access_denied', '', new TranslatableMarkup('Anonymous visitors cannot view the product, so Google could not verify its landing page.')));
     }

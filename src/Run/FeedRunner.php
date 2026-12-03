@@ -200,8 +200,9 @@ class FeedRunner {
    * @param bool $force
    *   For pushes: resend items whose payload has not changed.
    * @param bool $allow_mass_delete
-   *   For pushes: delete beyond the feed's deletion limit. Only for an admin
-   *   who has seen why so many products left the feed.
+   *   For pushes and generations: delete, or publish files that leave out,
+   *   more than the feed's deletion limit. Only for an admin who has seen why
+   *   so many products left the feed.
    *
    * @return \Drupal\commerce_merchant_feed\Run\RunState
    *   The new run.
@@ -402,6 +403,25 @@ class FeedRunner {
   }
 
   /**
+   * Returns how many products change syncs deleted since the last full push.
+   *
+   * Change syncs work in batches; the deletion limit holds across all of
+   * them until a full push, which checks every pushed product, succeeds.
+   */
+  public function getChangeDeletions(string $feed_id): int {
+    return (int) $this->summaries()->get($feed_id . ':change_deleted', 0);
+  }
+
+  /**
+   * Adds to the products change syncs deleted since the last full push.
+   */
+  public function addChangeDeletions(string $feed_id, int $count): void {
+    if ($count > 0) {
+      $this->summaries()->set($feed_id . ':change_deleted', $this->getChangeDeletions($feed_id) + $count);
+    }
+  }
+
+  /**
    * Returns the run whose issues the report shows.
    */
   public function getReportRunId(string $feed_id): ?string {
@@ -452,6 +472,7 @@ class FeedRunner {
       $this->summaries()->delete($feed_id . ':' . $pipeline);
     }
     $this->summaries()->delete($feed_id . ':report');
+    $this->summaries()->delete($feed_id . ':change_deleted');
     $this->issueStore->delete($feed_id);
     $this->syncStore->delete($feed_id);
     if (is_dir($directory)) {
@@ -620,6 +641,14 @@ class FeedRunner {
       return FALSE;
     }
     if ($state->pipeline === self::PIPELINE_GENERATE) {
+      $refusal = $this->checkPublication($feed, $state);
+      if ($refusal !== NULL) {
+        // The last complete files stay published.
+        $this->deleteTemporaryFiles($state);
+        $state->files = [];
+        $this->complete($state, $refusal);
+        return TRUE;
+      }
       $context = $this->contexts[$state->runId] ?? $this->itemBuilder->prepare($feed);
       foreach ($state->files as $format_id => $temporary) {
         $format = $this->formatManager->createInstance($format_id);
@@ -661,19 +690,56 @@ class FeedRunner {
     if ($candidates <= $limit) {
       return NULL;
     }
+    return sprintf(
+      'Refused to delete %d of %d products from Merchant Center: the limit is %d per run. Most frequent reasons this run: %s. Fix the cause, or push again allowing mass deletion.',
+      $candidates,
+      $pushed,
+      $limit,
+      $this->errorReasons($state),
+    );
+  }
+
+  /**
+   * Refuses to publish files that leave out more than the deletion limit.
+   *
+   * Merchant Center deletes every product missing from the latest fetch of
+   * a file, so a file built during a price service outage or after a
+   * permission slip would empty it as surely as a push sweep. The new files
+   * are compared with the item count of the files published last.
+   *
+   * @return string|null
+   *   The reason publishing was refused, or NULL to go ahead.
+   */
+  protected function checkPublication(MerchantFeedInterface $feed, RunState $state): ?string {
+    if ($state->allowMassDelete) {
+      return NULL;
+    }
+    $published = (int) ($this->getSummary($state->feedId, $state->pipeline)['published'] ?? 0);
+    $dropped = $published - $state->included;
+    $limit = $feed->getDeletionLimit($published);
+    if ($published === 0 || $dropped <= $limit) {
+      return NULL;
+    }
+    return sprintf(
+      'Refused to publish feed files that leave out %d of the %d products published last time: the limit is %d per run. Most frequent reasons this run: %s. Fix the cause, or generate again allowing mass deletion.',
+      $dropped,
+      $published,
+      $limit,
+      $this->errorReasons($state),
+    );
+  }
+
+  /**
+   * Lists the most frequent reasons items were left out of a run.
+   */
+  protected function errorReasons(RunState $state): string {
     $reasons = [];
     foreach ($this->issueStore->summary($state->feedId, $state->runId, 10) as $group) {
       if ($group['severity'] === IssueSeverity::Error->value && count($reasons) < 3) {
         $reasons[] = sprintf('%s (%d)', $group['code'], $group['count']);
       }
     }
-    return sprintf(
-      'Refused to delete %d of %d products from Merchant Center: the limit is %d per run. Most frequent reasons this run: %s. Fix the cause, or push again allowing mass deletion.',
-      $candidates,
-      $pushed,
-      $limit,
-      $reasons ? implode(', ', $reasons) : 'none recorded',
-    );
+    return $reasons ? implode(', ', $reasons) : 'none recorded';
   }
 
   /**
@@ -1087,6 +1153,11 @@ class FeedRunner {
       $this->summaries()->set($state->feedId . ':report', $state->runId);
     }
 
+    if ($error === '' && in_array($state->pipeline, [self::PIPELINE_PUSH, self::PIPELINE_PURGE], TRUE)) {
+      // Merchant Center now matches the catalog within the limit again.
+      $this->summaries()->delete($state->feedId . ':change_deleted');
+    }
+
     unset($this->loggedFailures[$state->runId]);
     if ($error !== '') {
       $this->logger->error('Merchant feed %feed: @pipeline stopped: @reason', [
@@ -1149,6 +1220,9 @@ class FeedRunner {
       'failed' => $state->failed,
       'deleted' => $state->deleted,
       'last_success' => $success ? $now : (int) ($previous['last_success'] ?? 0),
+      // Items in the files published last, which the next generation is
+      // held to (see checkPublication()).
+      'published' => $success && $state->pipeline === self::PIPELINE_GENERATE ? $state->included : (int) ($previous['published'] ?? 0),
     ];
   }
 

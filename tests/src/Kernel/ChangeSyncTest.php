@@ -8,8 +8,11 @@ use Drupal\commerce_merchant_feed\MerchantApi\MerchantApiClient;
 use Drupal\commerce_merchant_feed\Run\ChangeSync;
 use Drupal\commerce_merchant_feed\Run\ChangeTracker;
 use Drupal\commerce_merchant_feed\Run\FeedRunner;
+use Drupal\commerce_merchant_feed\Plugin\QueueWorker\FeedChunkWorker;
 use Drupal\commerce_merchant_feed\Run\RetryLaterException;
+use Drupal\commerce_merchant_feed\Run\SyncStore;
 use Drupal\commerce_price\Price;
+use Drupal\commerce_product\Entity\ProductType;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -136,6 +139,72 @@ final class ChangeSyncTest extends MerchantFeedKernelTestBase {
     $this->assertTrue($this->container->get('commerce_merchant_feed.change_sync')->process('acme_us'), 'Done once no marks remain.');
     $this->assertSame(['ACME-0002'], $this->inserted());
     $this->assertSame('1234567', $feed->getMerchantAccountId());
+  }
+
+  /**
+   * A saved product of a type the feed leaves out is not pushed.
+   */
+  public function testOtherProductTypesAreNotPushed(): void {
+    ProductType::create(['id' => 'gift_card', 'label' => 'Gift card', 'variationType' => 'default'])->save();
+    $this->addField('commerce_product', 'gift_card', 'body', 'text_with_summary', 'Body');
+    $this->addField('commerce_product', 'gift_card', 'field_brand', 'string', 'Brand');
+    $this->addField('commerce_product', 'gift_card', 'field_image', 'image', 'Images', -1);
+    $feed = $this->enableMerchantApi($this->createFeed([
+      'formats' => [],
+      'interval' => 0,
+      'product_types' => ['default'],
+    ]));
+    $gift_card = $this->createProduct(['type' => 'gift_card']);
+    $this->createProduct();
+
+    // The gift card would make a complete item for a feed of every type.
+    $everything = $this->createFeed(['id' => 'acme_all', 'formats' => []]);
+    $this->assertTrue($this->build($everything, $this->firstVariation($gift_card))->isIncluded());
+
+    $this->runQueue();
+    $this->assertSame(['ACME-0002'], $this->inserted(), 'Only the product type the feed covers is sent.');
+    $result = $this->build($feed, $this->firstVariation($gift_card));
+    $this->assertSame(['not_in_feed_scope'], $this->codes($result));
+  }
+
+  /**
+   * An unexpected error leaves the marks for the next cron run to retry.
+   */
+  public function testUnexpectedErrorDoesNotStopTheChangeSync(): void {
+    $this->enableMerchantApi($this->createFeed(['formats' => [], 'interval' => 0]));
+    $this->createProduct();
+
+    // A database error the sync does not expect, such as a deadlock.
+    $sync_store = $this->createStub(SyncStore::class);
+    $sync_store->method('loadMultiple')->willThrowException(new \RuntimeException('Deadlock found when trying to get lock.'));
+    $c = $this->container;
+    $broken = new ChangeSync(
+      $c->get('database'),
+      $c->get('entity_type.manager'),
+      $c->get('commerce_merchant_feed.item_builder'),
+      $sync_store,
+      $c->get('commerce_merchant_feed.runner'),
+      $c->get('commerce_merchant_feed.api_client'),
+      $c->get('commerce_merchant_feed.credentials_loader'),
+      $c->get('commerce_merchant_feed.product_input_mapper'),
+      $c->get('commerce_merchant_feed.change_tracker'),
+      $c->get('lock'),
+      $c->get('datetime.time'),
+      $c->get('logger.channel.commerce_merchant_feed'),
+    );
+    $worker = new FeedChunkWorker([], FeedRunner::QUEUE, [], $c->get('commerce_merchant_feed.runner'), $c->get('queue'), $broken, $c->get('request_stack'), $c->get('logger.channel.commerce_merchant_feed'));
+    $queue = $c->get('queue')->get(FeedRunner::QUEUE);
+    $item = $queue->claimItem();
+    $this->assertIsObject($item);
+    // The worker logs the error and returns, so cron deletes the item.
+    $worker->processItem($item->data);
+    $queue->deleteItem($item);
+    $this->assertSame(1, $c->get('commerce_merchant_feed.change_tracker')->pending('acme_us'), 'The mark stays.');
+
+    // The next cron run queues the sync again, and it goes through.
+    $this->runQueue();
+    $this->assertSame(['ACME-0001'], $this->inserted());
+    $this->assertSame(0, $c->get('commerce_merchant_feed.change_tracker')->pending('acme_us'));
   }
 
 }

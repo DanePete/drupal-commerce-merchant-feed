@@ -111,6 +111,10 @@ class ChangeSync {
       try {
         $this->sync($feed, array_map('intval', array_keys($marks)));
       }
+      catch (RetryLaterException $e) {
+        // The queue item stays, delayed.
+        throw $e;
+      }
       catch (FeedConfigurationException | ApiException $e) {
         if ($e instanceof ApiException && $e->retryable) {
           throw new RetryLaterException(max(60, $e->retryAfter), $e->getMessage());
@@ -123,6 +127,12 @@ class ChangeSync {
         ]);
         $this->tracker->clearQueued($feed_id);
         return TRUE;
+      }
+      catch (\Throwable $e) {
+        // The worker logs it and the queue item is gone; without the flag
+        // cleared, no later save or cron run would queue these marks again.
+        $this->tracker->clearQueued($feed_id);
+        throw $e;
       }
       // Clear only marks not renewed by a save during this batch.
       $this->database->delete(ChangeTracker::TABLE)
@@ -210,25 +220,35 @@ class ChangeSync {
 
     // The same deletion limit as full pushes: a save that empties the catalog
     // (an import gone wrong) must not delete it from Merchant Center. The
+    // limit spans every batch since the last full push, or an import saved
+    // in batches smaller than the limit would empty it all the same. The
     // products stay; a full push reports and refuses the same way.
     $removals = array_diff_key($deletions, $renamed);
-    if (count($removals) > $feed->getDeletionLimit($this->syncStore->count($feed_id))) {
-      $this->logger->error('Merchant feed %feed: saved products would delete @count products from Merchant Center, more than the limit of @limit; nothing was deleted. Run a push to see why they left the feed.', [
+    $already = $this->runner->getChangeDeletions($feed_id);
+    $limit = $feed->getDeletionLimit($this->syncStore->count($feed_id) + $already);
+    if ($removals && $already + count($removals) > $limit) {
+      $this->logger->error('Merchant feed %feed: saved products would delete @count more products from Merchant Center after @already since the last push, more than the limit of @limit; these were not deleted. Run a push to see why they left the feed.', [
         '%feed' => $feed_id,
         '@count' => count($removals),
-        '@limit' => $feed->getDeletionLimit($this->syncStore->count($feed_id)),
+        '@already' => $already,
+        '@limit' => $limit,
       ]);
       $deletions = array_intersect_key($deletions, $renamed);
+      $removals = [];
     }
 
     $retry = FALSE;
     $retry_after = 0;
     if ($deletions) {
       $deleted = [];
+      $removed = 0;
       foreach ($this->apiClient->deleteProductInputs($credentials, $deletions) as $variation_id => $deletion) {
         if ($deletion->isSuccess()) {
           if (!isset($inputs[$variation_id])) {
             $deleted[] = (int) $variation_id;
+          }
+          if (isset($removals[$variation_id])) {
+            $removed++;
           }
         }
         elseif ($deletion->isRetryable()) {
@@ -241,6 +261,7 @@ class ChangeSync {
         }
       }
       $this->syncStore->delete($feed_id, $deleted);
+      $this->runner->addChangeDeletions($feed_id, $removed);
     }
     if ($inputs) {
       foreach ($this->apiClient->insertProductInputs($credentials, $data_source, $inputs) as $variation_id => $api_result) {

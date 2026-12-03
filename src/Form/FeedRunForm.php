@@ -99,18 +99,24 @@ class FeedRunForm extends ConfirmFormBase {
         '#weight' => -10,
       ];
     }
-    if ($pipeline === FeedRunner::PIPELINE_PUSH) {
+    if (in_array($pipeline, [FeedRunner::PIPELINE_PUSH, FeedRunner::PIPELINE_GENERATE], TRUE)) {
       $last = $this->runner->getSummary((string) $commerce_merchant_feed->id(), $pipeline);
       $form['allow_mass_delete'] = [
         '#type' => 'checkbox',
-        '#title' => $this->t("Allow deleting more products than the feed's deletion limit"),
-        '#description' => $this->t('Only when the products really left the catalog. A push stops instead of deleting most of the catalog, which usually means a permission, pricing or stock setting changed; see the report for why products were left out.'),
-        // Offered prominently after a push was refused for this reason.
+        '#title' => $pipeline === FeedRunner::PIPELINE_PUSH
+          ? $this->t("Allow deleting more products than the feed's deletion limit")
+          : $this->t("Allow publishing files that leave out more products than the feed's deletion limit"),
+        '#description' => $pipeline === FeedRunner::PIPELINE_PUSH
+          ? $this->t('Only when the products really left the catalog. A push stops instead of deleting most of the catalog, which usually means a permission, pricing or stock setting changed; see the report for why products were left out.')
+          : $this->t('Only when the products really left the catalog. Merchant Center removes products missing from a fetched file, so generation keeps the last files instead, which usually means a permission, pricing or stock setting changed; see the report for why products were left out.'),
+        // Offered prominently after a run was refused for this reason.
         '#default_value' => FALSE,
         '#weight' => -5,
       ];
-      if ($last && empty($last['success']) && str_starts_with((string) ($last['error'] ?? ''), 'Refused to delete')) {
-        $form['allow_mass_delete']['#description'] = $this->t('The last push stopped: @reason', ['@reason' => (string) $last['error']]);
+      if ($last && empty($last['success']) && str_starts_with((string) ($last['error'] ?? ''), 'Refused to ')) {
+        $form['allow_mass_delete']['#description'] = $pipeline === FeedRunner::PIPELINE_PUSH
+          ? $this->t('The last push stopped: @reason', ['@reason' => (string) $last['error']])
+          : $this->t('The last generation stopped: @reason', ['@reason' => (string) $last['error']]);
       }
     }
     $form['#cache']['max-age'] = 0;

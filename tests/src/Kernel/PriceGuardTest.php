@@ -158,6 +158,9 @@ final class PriceGuardTest extends MerchantFeedKernelTestBase {
   public function testUnpublishablePrices(): void {
     $this->assertSame('price_currency', $this->resolve('', TRUE, new Price('19.99', 'EUR')));
     $this->assertSame('price_not_positive', $this->resolve('', TRUE, new Price('0', 'USD')));
+    // Positive, but zero once rounded to the currency: "0.00 USD" must not
+    // be published.
+    $this->assertSame('price_not_positive', $this->resolve('', TRUE, new Price('0.004', 'USD')));
   }
 
   /**

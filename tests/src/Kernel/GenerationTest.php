@@ -7,6 +7,8 @@ namespace Drupal\Tests\commerce_merchant_feed\Kernel;
 use Drupal\commerce_merchant_feed\Exception\FeedConfigurationException;
 use Drupal\commerce_merchant_feed\Plugin\MerchantFeedFormat\GoogleXml;
 use Drupal\commerce_merchant_feed\Run\FeedRunner;
+use Drupal\commerce_merchant_feed_test\Resolver\TestPriceResolver;
+use Drupal\commerce_product\Entity\ProductVariation;
 use Drupal\commerce_product\Entity\Product;
 use Drupal\Core\Queue\DelayedRequeueException;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -236,6 +238,47 @@ final class GenerationTest extends MerchantFeedKernelTestBase {
     $worker = $this->container->get('plugin.manager.queue_worker')->createInstance(FeedRunner::QUEUE);
     $this->expectException(DelayedRequeueException::class);
     $worker->processItem(['feed' => 'acme_us', 'pipeline' => FeedRunner::PIPELINE_PUSH, 'run_id' => $state->runId]);
+  }
+
+  /**
+   * An outage never publishes a file that empties Merchant Center.
+   *
+   * Merchant Center drops every product missing from the latest fetch, so a
+   * price service down for the whole run must not replace the published
+   * file with an empty one. The deletion limit applies, as for pushes.
+   */
+  public function testOutageDoesNotPublishAnEmptiedFile(): void {
+    $this->createProducts(6);
+    $feed = $this->createFeed(['formats' => ['google_xml', 'openai_jsonl']]);
+    $this->assertTrue($this->runner->runNow($feed, FeedRunner::PIPELINE_GENERATE)['success']);
+    $first = $this->file('google.xml');
+    $this->assertSame(6, substr_count($first, '<item>'));
+
+    // The price service is down for the whole run.
+    \Drupal::state()->set(TestPriceResolver::STATE, 'fail_all');
+    $summary = $this->runner->runNow($feed, FeedRunner::PIPELINE_GENERATE);
+    $this->assertFalse($summary['success']);
+    $this->assertSame(6, $summary['excluded']);
+    $this->assertSame('Refused to publish feed files that leave out 6 of the 6 products published last time: the limit is 3 per run. Most frequent reasons this run: price_unavailable (6). Fix the cause, or generate again allowing mass deletion.', $summary['error']);
+    $this->assertSame($first, $this->file('google.xml'), 'The last complete file is still served.');
+    $this->assertCount(6, array_filter(explode("\n", $this->file('openai.jsonl'))));
+    $this->assertSame([], glob($this->container->get('file_system')->realpath('public://commerce_merchant_feed/acme_us') . '/.*.part'), 'No temporary files remain.');
+
+    // Back to normal: one product leaving is published as usual, and the
+    // refused run did not lower the count the next run is compared with.
+    \Drupal::state()->set(TestPriceResolver::STATE, '');
+    ProductVariation::load(2)->setUnpublished()->save();
+    $this->assertTrue($this->runner->runNow($feed, FeedRunner::PIPELINE_GENERATE)['success']);
+    $this->assertSame(5, substr_count($this->file('google.xml'), '<item>'));
+
+    // An admin who confirms publishes a file that leaves out more.
+    foreach (ProductVariation::loadMultiple([3, 4, 5, 6]) as $variation) {
+      $variation->setUnpublished()->save();
+    }
+    $this->assertFalse($this->runner->runNow($feed, FeedRunner::PIPELINE_GENERATE)['success']);
+    $this->assertSame(5, substr_count($this->file('google.xml'), '<item>'));
+    $this->assertTrue($this->runner->runNow($feed, FeedRunner::PIPELINE_GENERATE, FALSE, NULL, NULL, TRUE)['success']);
+    $this->assertSame(1, substr_count($this->file('google.xml'), '<item>'));
   }
 
 }

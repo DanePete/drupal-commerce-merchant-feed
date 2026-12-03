@@ -634,6 +634,7 @@ class MerchantFeed extends ConfigEntityBase implements MerchantFeedInterface {
       }
     }
 
+    $had_product_types = $this->product_types !== [];
     foreach ($this->product_types as $delta => $product_type_id) {
       if (in_array('commerce_product.commerce_product_type.' . $product_type_id, $removed_names, TRUE)) {
         unset($this->product_types[$delta]);
@@ -641,6 +642,11 @@ class MerchantFeed extends ConfigEntityBase implements MerchantFeedInterface {
       }
     }
     $this->product_types = array_values($this->product_types);
+    if ($had_product_types && $this->product_types === []) {
+      // No product types means every type: rather than start publishing the
+      // whole catalog of the store, the feed stops until an admin decides.
+      $this->disableAfterRemoval('its last product type was deleted');
+    }
 
     if ($this->getAccessKeyId() && in_array('key.key.' . $this->getAccessKeyId(), $removed_names, TRUE)) {
       $this->access_key = NULL;
@@ -667,11 +673,31 @@ class MerchantFeed extends ConfigEntityBase implements MerchantFeedInterface {
 
     $availability_field = $this->getAvailabilityConfiguration()['field_name'] ?? NULL;
     if ($availability_field && in_array('field.storage.commerce_product_variation.' . $availability_field, $removed_names, TRUE)) {
+      // Without the field nothing says what is in stock; calling every
+      // product in stock would publish wrong availability, so the feed stops
+      // until an admin chooses another source.
       $this->availability = ['plugin' => 'always_in_stock', 'configuration' => []];
+      $this->disableAfterRemoval('its availability field was deleted');
       $changed = TRUE;
     }
 
     return $changed;
+  }
+
+  /**
+   * Disables the feed after a dependency removal it cannot repair safely.
+   *
+   * @param string $reason
+   *   Why, for the log.
+   */
+  protected function disableAfterRemoval(string $reason): void {
+    if ($this->status()) {
+      $this->setStatus(FALSE);
+      \Drupal::logger('commerce_merchant_feed')->warning('Merchant feed %feed was disabled because @reason. Check its settings and enable it again.', [
+        '%feed' => $this->id(),
+        '@reason' => $reason,
+      ]);
+    }
   }
 
   /**

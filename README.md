@@ -17,7 +17,9 @@ through the Google Merchant API v1.
   "What the price guard cannot see" below for the cases this cannot cover.
 - Built for big catalogs: feeds are generated in chunks by cron, the admin
   UI or Drush, in constant memory, and a feed file is replaced only when its
-  run completes.
+  run completes, and only if it does not leave out more products than the
+  same deletion limit (Merchant Center removes products missing from a
+  fetched file).
 - A validation report lists every product left out or degraded, and why, with
   links to fix it, and shows Merchant Center's own verdict (approved, limited,
   disapproved, pending, with Google's issues) read back through the API.
@@ -122,8 +124,9 @@ Go to **Commerce » Configuration » Merchant feeds**
 store, one content language and one target country.
 
 - **Feed:** the store, product types (none ticked means all), content language,
-  target country, currency and the **site URL**. Links and image URLs are built
-  on the site URL, because cron and Drush do not know the public host name.
+  target country, currency and the **site URL** (with the subdirectory, if
+  Drupal is installed in one). Links and image URLs are built on the site
+  URL, because cron and Drush do not know the public host name.
 - **Feed files:** the formats, where the files are stored, an optional
   download token (a Key of type "Authentication"), how often cron regenerates
   them, the batch size and an image style.
@@ -157,7 +160,12 @@ store, one content language and one target country.
   most 29) keeps products from expiring: Google removes products not sent for
   30 days. The **deletion limit** (10 % of pushed products, and always at
   least 3) stops a push that would delete more, and says why; an admin can
-  then push again allowing it.
+  then push again allowing it. Deletions by the push on save count against
+  the same limit until the next full push succeeds. The limit also guards
+  feed files, whether or not the API is used: generated files that would
+  leave out more products than the files published last are not published
+  (Drush `generate --allow-mass-delete`, or the option on the Generate form,
+  publishes them anyway).
 
 Permissions:
 
@@ -220,8 +228,11 @@ OpenAI's own field names (`item_id`, `url`, `image_url`, `seller_name`,
   worker waits for the next cron run instead: see the price guard below.
 - One variation that cannot be built (a price service timing out, a
   subscriber throwing) is left out of that run with `build_failed` or
-  `price_unavailable` and logged once; the run, the file and cron carry on,
-  and the product stays in Merchant Center.
+  `price_unavailable` and logged once; the run, the file and cron carry on.
+  Through the API the product stays in Merchant Center. A file cannot keep
+  it: it is missing from that file, and Merchant Center removes it at the
+  next fetch, unless so many are left out that the deletion limit keeps the
+  last files published.
 - The **Report** tab shows the latest runs and every issue, filterable by
   outcome and by issue code, with links to the products.
 - The status report has one entry per enabled feed, flagging broken settings,
@@ -232,7 +243,7 @@ Drush:
 | Command | Purpose |
 |---|---|
 | `commerce-merchant-feed:list` | Feeds and their latest runs (`--format=json` for scripts) |
-| `commerce-merchant-feed:generate FEED` (`--all`) | Write the files now |
+| `commerce-merchant-feed:generate FEED` (`--all`, `--allow-mass-delete`) | Write the files now; `--allow-mass-delete` publishes files that leave out more products than the deletion limit |
 | `commerce-merchant-feed:validate FEED` (`--fail-on=error\|warning\|none`, `--limit`) | Build and check everything, write nothing; exits non-zero for CI |
 | `commerce-merchant-feed:push FEED` (`--all`, `--force`, `--allow-mass-delete`) | Send changes now; `--force` sends unchanged items again; `--allow-mass-delete` deletes beyond the deletion limit |
 | `commerce-merchant-feed:google-status FEED` (`--limit`) | Read Merchant Center's verdict and list disapproved and limited products |
@@ -304,11 +315,16 @@ then stop.
 the footer when the run completes, and renames it over the published file.
 Within one local directory the rename is atomic, so a reader gets the old
 complete file or the new one, never a partial one. An aborted run deletes its
-temporary files and leaves the published file alone. Every value is cleaned
-of control characters and invalid UTF-8 on the way out, including attributes
-added by subscribers and the channel title, since one such byte would make
-Google reject the whole XML file. Prices are written with at most two
-decimals, as Google takes them.
+temporary files and leaves the published file alone. So does a run whose
+files would leave out more items than the deletion limit allows, compared
+with the files published last: Merchant Center deletes products missing from
+a fetched file, so an outage or a permission slip must not publish an empty
+feed. The run is recorded as failed with the most frequent reasons.
+
+Every value is cleaned of control characters and invalid UTF-8 on the way
+out, including attributes added by subscribers and the channel title, since
+one such byte would make Google reject the whole XML file. Prices are
+written with at most two decimals, as Google takes them.
 
 **Serving.** `/merchant-feed/{feed}/{file}` streams the last published file
 with its Content-Type, `Last-Modified` (and 304 answers),
@@ -362,7 +378,8 @@ concurrent saves never lose one) and, at most once per feed, a queue item.
 The save itself never talks to Google; `ChangeTracker`, the only service the
 save hooks build, holds no HTTP client. On cron, `ChangeSync` takes the push
 lock, sends what changed, deletes what is no longer eligible (within the same
-deletion limit), and clears only marks that were not renewed meanwhile.
+deletion limit, counted across every batch since the last successful full
+push), and clears only marks that were not renewed meanwhile.
 Commerce Stock transactions do not save the variation; the module subscribes
 to Commerce Stock's `commerce_stock_local.stock_transaction.insert` event by
 name and marks the variation, so a sell-out reaches Google on the next cron
@@ -374,7 +391,10 @@ deploys across environments); tables `commerce_merchant_feed_issue`,
 `commerce_merchant_feed_dirty`; key-value
 collections for run state and summaries; one queue. Deleting a feed removes
 its files and stored state (but not products already in Merchant Center: use
-the purge first). Uninstalling removes everything.
+the purge first). Deleting the last product type a feed covers, or the field
+its availability comes from, disables the feed (and logs why) rather than
+let it publish every product type or call every product in stock.
+Uninstalling removes everything.
 
 
 ## API
@@ -413,6 +433,14 @@ for importers that write without saving entities),
 - **`price_unavailable` or `build_failed`:** a price resolver, availability
   source or subscriber threw for that variation; the site log names the
   exception class. The product stays in Merchant Center meanwhile.
+- **A generation stopped with "Refused to publish":** the new files would
+  leave out more products than the deletion limit allows, compared with the
+  files published last; the old files are still served. The report shows
+  why. Fix the cause, or generate again allowing it (Drush
+  `--allow-mass-delete`).
+- **A feed was disabled by itself:** the last product type it covered, or
+  its availability field, was deleted; the site log says which. Check its
+  settings and enable it again.
 - **A push stopped with "Refused to delete":** more products left the feed
   than the deletion limit allows. The report shows why (often
   `access_denied` after a permission change). Fix the cause, or push again
@@ -462,8 +490,9 @@ the API for Google, or give the two different feed labels.
 
 **What happens to products that leave the feed?** In a file feed they are
 simply absent, and Merchant Center removes products missing from the latest
-fetch. Through the API, the sweep at the end of each push deletes them, up to
-the deletion limit.
+fetch; more than the deletion limit at once keeps the last files published.
+Through the API, the sweep at the end of each push deletes them, up to the
+deletion limit.
 
 **Do unchanged products stay in Merchant Center?** Yes: Google expires
 products not sent for 30 days, so pushes re-send each unchanged product after

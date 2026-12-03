@@ -112,11 +112,12 @@ final class MerchantFeedCommands extends DrushCommands {
   #[CLI\Command(name: 'commerce-merchant-feed:generate', aliases: ['cmf-generate'])]
   #[CLI\Argument(name: 'feed_id', description: 'The feed machine name.')]
   #[CLI\Option(name: 'all', description: 'Generate every enabled feed that has file formats.')]
+  #[CLI\Option(name: 'allow-mass-delete', description: "Publish files that leave out more products than the feed's deletion limit. Use only after checking why so many products left the feed.")]
   #[CLI\Usage(name: 'drush commerce-merchant-feed:generate acme_us', description: 'Rebuild the acme_us files.')]
-  public function generate(string $feed_id = '', array $options = ['all' => FALSE]): int {
+  public function generate(string $feed_id = '', array $options = ['all' => FALSE, 'allow-mass-delete' => FALSE]): int {
     $status = self::EXIT_SUCCESS;
     foreach ($this->feeds($feed_id, (bool) $options['all'], static fn (MerchantFeedInterface $feed): bool => $feed->getFormats() !== []) as $feed) {
-      $status = max($status, $this->run($feed, FeedRunner::PIPELINE_GENERATE));
+      $status = max($status, $this->run($feed, FeedRunner::PIPELINE_GENERATE, FALSE, (bool) $options['allow-mass-delete']));
     }
     return $status;
   }

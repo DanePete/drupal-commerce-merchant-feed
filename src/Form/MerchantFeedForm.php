@@ -262,7 +262,7 @@ class MerchantFeedForm extends EntityForm {
       '#title' => $this->t('Site URL'),
       '#default_value' => $feed->getSiteUrl() !== '' ? $feed->getSiteUrl() : $this->getRequest()->getSchemeAndHttpHost(),
       '#required' => TRUE,
-      '#description' => $this->t('The public address of the shop, such as https://shop.example.test. Links and image URLs are built on it, because cron and Drush do not know the public host.'),
+      '#description' => $this->t('The public address of the shop, such as https://shop.example.test, with the subdirectory if Drupal is installed in one. Links and image URLs are built on it, because cron and Drush do not know the public host.'),
     ];
     $form['general']['seller_name'] = [
       '#type' => 'textfield',
@@ -659,7 +659,7 @@ class MerchantFeedForm extends EntityForm {
       '#min' => 0,
       '#max' => 100,
       '#default_value' => (int) ($feed->get('merchant_api')['max_delete_percent'] ?? MerchantFeed::DEFAULT_MAX_DELETE_PERCENT),
-      '#description' => $this->t('A push that would delete more products from Merchant Center stops instead and reports why so many left the feed (a permission change, a pricing module, a stock setting). Deleting them anyway takes an explicit confirmation. 100 means no limit.'),
+      '#description' => $this->t('A push that would delete more products from Merchant Center stops instead and reports why so many left the feed (a permission change, a pricing module, a stock setting). The same limit keeps generated files that would leave out more products than the files published last from replacing them, as Merchant Center removes products missing from a fetched file. Deleting them anyway takes an explicit confirmation. 100 means no limit.'),
       '#states' => $visible,
     ];
     $form['merchant_api']['max_delete_items'] = [
@@ -736,7 +736,7 @@ class MerchantFeedForm extends EntityForm {
     $site_url = rtrim(trim((string) $form_state->getValue('site_url')), '/');
     $parts = parse_url($site_url);
     if (!is_array($parts) || !in_array($parts['scheme'] ?? '', ['http', 'https'], TRUE) || empty($parts['host']) || isset($parts['query']) || isset($parts['fragment']) || !UrlHelper::isValid($site_url, TRUE)) {
-      $form_state->setErrorByName('site_url', $this->t('Enter the site URL as scheme and host only, such as https://shop.example.test.'));
+      $form_state->setErrorByName('site_url', $this->t('Enter the site URL as scheme and host, and the subdirectory if any, such as https://shop.example.test.'));
     }
 
     $feed_label = strtoupper(trim((string) $form_state->getValue('feed_label')));

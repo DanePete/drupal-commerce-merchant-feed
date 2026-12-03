@@ -64,7 +64,8 @@ final class RunState {
    * @param string $cursor
    *   For status pulls, the Merchant API page token of the next page.
    * @param bool $allowMassDelete
-   *   For pushes: delete beyond the feed's deletion limit (confirmed).
+   *   For pushes and generations: delete, or publish files that leave out,
+   *   more than the feed's deletion limit (confirmed).
    * @param bool $orphansDone
    *   For pushes and purges: products left under old names were retried.
    */

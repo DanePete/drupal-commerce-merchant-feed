@@ -137,13 +137,23 @@ class ValueExtractor {
    * URLs are generated root-relative and prefixed with the feed's origin, so
    * cron and Drush (which have no real request host) still write the public
    * address. URLs that are already absolute, such as CDN file URLs, are kept.
+   *
+   * A site URL may end in the subdirectory Drupal is installed in. A web
+   * request generates paths that already start with it, Drush without --uri
+   * generates them without, so the subdirectory is added only when missing
+   * and never twice.
    */
   public static function absolute(string $url, string $site_url): string {
     if (str_starts_with($url, '//')) {
       return 'https:' . $url;
     }
     if (str_starts_with($url, '/')) {
-      return rtrim($site_url, '/') . $url;
+      $site_url = rtrim($site_url, '/');
+      $base_path = rtrim((string) parse_url($site_url, PHP_URL_PATH), '/');
+      if ($base_path !== '' && ($url === $base_path || str_starts_with($url, $base_path . '/'))) {
+        return substr($site_url, 0, -strlen($base_path)) . $url;
+      }
+      return $site_url . $url;
     }
     return $url;
   }
